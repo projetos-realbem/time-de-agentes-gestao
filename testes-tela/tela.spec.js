@@ -29,11 +29,13 @@ const backlogResp = (extra) => Object.assign({
 }, extra || {});
 
 let pagina, est;
+const semNulo = (pg) => pg.evaluate(() => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const r = []; let n; while ((n = w.nextNode())) { const t = n.nodeValue.trim(); if (t === 'null' || t === 'undefined') r.push(n.parentElement.tagName); } return r; });
 async function abrir(page, cenario) {
   pagina = page;
   est = await montar(page, Object.assign({ fatores: [FATOR] }, cenario));
   await page.goto(PAGINA + (cenario.hash || ''));
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  expect(await semNulo(page)).toEqual([]);
 }
 async function entrarCompleto(page) {
   await entrarComSenha(page);
@@ -49,6 +51,8 @@ test.afterEach(async () => {
   // 7.3: nenhuma violação da política de conteúdo
   expect(await pagina.evaluate(() => window.__csp)).toEqual([]);
   expect(est.errosPagina || []).toEqual([]);
+  // nenhum texto 'null' ou 'undefined' solto na tela
+  expect(await semNulo(pagina)).toEqual([]);
   // todas as chamadas ao banco foram ao schema da gestão
   for (const c of est.chamadas) expect(c.perfil).toBe('time_agentes_api');
   pagina = null;
@@ -71,7 +75,7 @@ test('entrada: senha errada, código errado e código certo levam aos projetos',
   await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
   await expect(page.getByRole('link', { name: /Rudder PM/ })).toBeVisible();
   await expect(page.getByText('Cópia de').first()).toBeVisible();
-  await expect(page).toHaveTitle('Projetos · Time de agentes');
+  await expect(page).toHaveTitle('Projetos · Time de agentes da Realbem');
   // recarregar pede entrada de novo (sessão só na memória)
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
@@ -137,7 +141,7 @@ test('backlog: um projeto só abre direto; filtros, contador, abas e detalhe sem
   await expect(page.getByRole('heading', { name: 'Corrigir o filtro de datas', level: 2 })).toBeFocused();
   await expect(page.getByText('Texto <b>com marcação</b> que deve aparecer como texto')).toBeVisible();
   await expect(page).toHaveURL(/#\/projeto\/rudder-pm$/);
-  await expect(page).toHaveTitle('Rudder PM · Time de agentes');
+  await expect(page).toHaveTitle('Rudder PM · Time de agentes da Realbem');
   await page.getByRole('button', { name: 'Mostrar o histórico' }).click();
   await expect(page.getByText('Situação: Aberto → Em andamento.')).toBeVisible();
   expect(est.chamadas.find(c => c.nome === 'historico_item').args).toEqual({ p_projeto: 'rudder-pm', p_item: 'BL-1' });
