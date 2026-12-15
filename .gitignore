@@ -3,3 +3,6 @@ __pycache__/
 .DS_Store
 supabase/.temp/
 .env
+node_modules/
+testes-tela/test-results/
+testes-tela/playwright-report/
