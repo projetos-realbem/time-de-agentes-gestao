@@ -10,6 +10,7 @@ No repositório `projetos-realbem/time-de-agentes-gestao` (público; `main` prot
 supabase/migrations/20261215a_time_agentes_estrutura.sql
 supabase/migrations/20261215b_time_agentes_funcoes.sql
 supabase/migrations/20261215c_time_agentes_contrato_tela.sql
+supabase/migrations/20261215d_time_agentes_numeros.sql
 supabase/functions/ta-backlog/          (função e testes)
 supabase/config.toml                    (só o bloco [functions.ta-backlog])
 supabase/tests/time_agentes/            (testes de banco)
@@ -27,6 +28,7 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 | Estrutura (schemas `time_agentes` fechado e `time_agentes_api` janela; tabelas; regras puras; registros só de inclusão; retenção) | `supabase/migrations/20261215a_time_agentes_estrutura.sql` |
 | Funções (porta da gestão com N1, gestão, administração, vitrine, recebimento) e liberações uma a uma | `supabase/migrations/20261215b_time_agentes_funcoes.sql` |
 | Contrato da tela da gestão: `adm_projetos()`, caminho do arquivo em `backlog()`, alerta de autenticador (B10) em `meus_projetos()`, ativação sem limite de 15 minutos, `adm_membro_resetar_autenticador()` (celular perdido) | `supabase/migrations/20261215c_time_agentes_contrato_tela.sql` |
+| Números da visão geral: `numeros` em cada projeto de `meus_projetos()` | `supabase/migrations/20261215d_time_agentes_numeros.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
@@ -73,6 +75,24 @@ Só funções; nenhuma tabela nem dado muda ao aplicar, e ela pode ser aplicada 
 - **Recusa depois da porta registrada como recusa:** quando a identidade passa mas a própria função recusa o pedido (`nao_permitido`, `nao_e_membro`, `membro_nunca_ativado`, `precisa_de_exatamente_um_autenticador`, `pessoa_nao_entrou_no_painel`, `login_nao_encontrado`), a linha em `acessos` sai com `resultado` = `negado_parametro` e o motivo em `filtros.motivo`, não `ok`. Vale para `adm_membro_ativar`, `adm_membro_resetar_autenticador`, `adm_membro_incluir` e `adm_membro_desativar`; a porta que faz isso é `time_agentes._porta` (o `_gate` da `b` continua igual por fora e chama a `_porta`). Ainda saem como `ok`: `dados_invalidos` de `adm_projeto_salvar` e `adm_membro_projeto` (a recusa vem de restrição da tabela, depois do registro).
 - `adm_membro_incluir`: registra o alvo pelo `user_id` em `filtros.alvo`, nunca o e-mail; e-mail sem login fica com alvo nulo.
 
+## Números da visão geral (migration `d`)
+
+Só funções (`time_agentes._numeros` nova e `meus_projetos()` refeita); nenhuma tabela nem dado muda, aplicável por cima de `a`, `b` e `c` (ou reaplicada). Adendo v2 da tela, seção 5.2, com as decisões do dono do painel de 15/12/2026.
+
+Cada projeto de `meus_projetos()` ganha:
+
+```json
+"numeros": {"abertos": 2, "prioridade_1": 1, "andamento": 1, "concluidos_30_dias": 2}
+```
+
+ou `"numeros": null` quando o projeto nunca teve cópia aceita (só recusadas, ou nenhuma).
+
+- **Conta só o que a pessoa pode ver**, com a regra do `backlog()` (`classe = 'normal'` ou lê segurança naquele projeto; administrador do painel lê todos). Quem não lê segurança recebe os números sem os itens de segurança; nenhum campo conta segurança à parte, então não há como deduzir quantos existem. Os números batem com o que a pessoa vê ao abrir o backlog.
+- `abertos`: situação aberto, andamento ou aguardando. "Vigiar" fica fora (igual à vitrine). `prioridade_1`: dos abertos, os de prioridade 1. `andamento`: situação andamento.
+- `concluidos_30_dias`: itens que passaram para concluído (histórico, campo `situacao`) numa cópia recebida nos últimos 30 dias, contando o limite (`>= agora - 30 dias`). A data é a da cópia, não o "concluído em" escrito no arquivo. Item que já entrou concluído não conta; reaberto e concluído de novo conta uma vez; só conta se continua concluído.
+- Itens que sumiram do arquivo ficam fora de todos os números.
+- Não grava linha extra em `acessos` (continua uma por chamada de `meus_projetos()`).
+
 ## Regra para migrations futuras nestes schemas
 
 O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default privileges in schema` não tira esse padrão (é global). Toda migration que criar função em `time_agentes` ou `time_agentes_api` termina com `select time_agentes._fechar();` e repete as liberações (`grant execute ...`) que quiser manter. O teste `10_portas_fechadas` varre as funções e falha se sobrar porta aberta.
@@ -82,7 +102,7 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
 1. Condições do parecer que não são código: C3/N5 (organização, administradores com duas etapas, região, DPA), N7 (aceite escrito do risco R4), verificação em duas etapas (TOTP) habilitada no Auth do projeto.
 2. Criar o repositório e mover o código para lá (feito em 15/12/2026).
 3. Rodar `time_agentes/conferir_labdame.sql` no projeto (só leitura) e conferir o esperado de cada bloco.
-4. Aplicar as migrations `a`, `b` e `c`, em ordem, no SQL Editor (papel `postgres`), com o "ok" do dono do painel.
+4. Aplicar as migrations `a`, `b`, `c` e `d`, em ordem, no SQL Editor (papel `postgres`), com o "ok" do dono do painel.
 5. Incluir `time_agentes_api` em Settings > API > Exposed schemas. `time_agentes` **não** entra.
 6. `insert into time_agentes.config values ('aud', 'https://<ref>.supabase.co/functions/v1/ta-backlog');`
 7. Publicar a função pelo nome (`supabase functions deploy ta-backlog`) e definir o segredo `TA_BACKLOG_AUD` com o mesmo endereço. A função usa `SUPABASE_SERVICE_ROLE_KEY`; se o projeto só tiver as chaves novas (`sb_secret_`), conferir se essa variável já traz a chave nova; senão, ajustar o `index.ts` para ler a variável onde ela estiver.

@@ -115,7 +115,8 @@ insert into _internas values
  ('_normalizar_item', 'select time_agentes._normalizar_item(''{}'')::text'),
  ('_alerta_autenticador', 'select time_agentes._alerta_autenticador()::text'),
  ('_porta', 'select time_agentes._porta(''x'', ''{}'', null, false, false, null)::text'),
- ('_entrou_ha_pouco', 'select time_agentes._entrou_ha_pouco(''a0000000-0000-0000-0000-000000000003'')::text');
+ ('_entrou_ha_pouco', 'select time_agentes._entrou_ha_pouco(''a0000000-0000-0000-0000-000000000003'')::text'),
+ ('_numeros', 'select time_agentes._numeros(''proj-a'', true)::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------
