@@ -120,7 +120,8 @@ insert into _chk(teste, obtido, esperado) values
   '{"erro": "acesso_negado"}/fator'),
  ('B10: administrador sem recusa recente recebe o alerta zerado',
   (select r->>'alerta_autenticador' from _r where caso = 'adm_limpo'),
-  '{"recusas_7_dias": 0, "ultima_recusa_em": null, "membros_suspensos": 0}'),
+  '{"recusas_7_dias": 0, "ativacoes_7_dias": 0, "ultima_recusa_em": null, "membros_suspensos": 0, '
+  || '"resets_autenticador_7_dias": 0}'),
  ('B10: administrador vê 1 recusa nos 7 dias e 1 suspenso por fator (antiga e manual fora)',
   (select concat_ws('/', r->'alerta_autenticador'->>'recusas_7_dias', r->'alerta_autenticador'->>'membros_suspensos')
      from _r where caso = 'adm_alerta'), '1/1'),
@@ -128,10 +129,10 @@ insert into _chk(teste, obtido, esperado) values
   (select ((r->'alerta_autenticador'->>'ultima_recusa_em')::timestamptz =
            (select max(em) from time_agentes.acessos where resultado = 'negado_fator' and em >= now() - interval '7 days'))::text
      from _r where caso = 'adm_alerta'), 'true'),
- ('B10: o alerta tem só os três campos, sem identificador nem e-mail',
+ ('B10: o alerta tem só os cinco números/data, sem identificador nem e-mail',
   (select concat_ws('/', (select string_agg(k, ',' order by k) from jsonb_object_keys(r->'alerta_autenticador') k),
                     (r->'alerta_autenticador')::text ~ 'a0000000|f0000000|@|user')
-     from _r where caso = 'adm_alerta'), 'membros_suspensos,recusas_7_dias,ultima_recusa_em/f'),
+     from _r where caso = 'adm_alerta'), 'ativacoes_7_dias,membros_suspensos,recusas_7_dias,resets_autenticador_7_dias,ultima_recusa_em/f'),
  ('B10: meus_projetos do administrador grava só a própria linha em acessos (nenhuma de adm_membros/adm_acessos)',
   (select concat_ws('/', (select n from _m1) - (select n from _m0),
      (select string_agg(visao, ',') from (select visao from time_agentes.acessos order by id desc

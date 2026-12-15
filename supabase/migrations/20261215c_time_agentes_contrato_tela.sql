@@ -16,7 +16,9 @@
 --                       recusa da função (nao_e_membro, nao_permitido...) fica
 --                       em acessos como negado_parametro, não como ok.
 --   5. adm_membro_ativar()  sem o limite de 15 minutos (decisão de 15/12/2026);
---                       trava a linha do membro antes de ler os fatores.
+--                       exige que a pessoa tenha tentado entrar no painel nos
+--                       últimos 30 minutos (gate da página, M1); trava a linha
+--                       do membro antes de ler os fatores.
 --   6. adm_membro_resetar_autenticador()  nova: celular perdido; só membro
 --                       já ativado alguma vez; trava a linha do membro.
 --   7. adm_membro_incluir() e adm_membro_desativar()  alvo e recusa no registro.
@@ -85,6 +87,9 @@ end $$;
 --   ultima_recusa_em   a mais recente delas (nulo se nenhuma)
 --   membros_suspensos  membros hoje suspensos por fator (qualquer data:
 --                      continuam pendentes até nova ativação presencial)
+--   ativacoes_7_dias   ativações aceitas nos últimos 7 dias (gate da página, M1)
+--   resets_autenticador_7_dias  "apagar autenticador" aceitos nos últimos 7 dias
+--                      (gate da página, M1): outro administrador vê na entrada
 -- Lê direto das tabelas: não passa por _gate de novo (nenhuma linha extra).
 -- ---------------------------------------------------------------------
 create or replace function time_agentes._alerta_autenticador()
@@ -95,7 +100,13 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     'ultima_recusa_em', (select max(a.em) from time_agentes.acessos a
                           where a.resultado = 'negado_fator' and a.em >= now() - interval '7 days'),
     'membros_suspensos', (select count(*) from time_agentes.membros m
-                           where not m.ativo and m.motivo_suspensao = 'fator'))
+                           where not m.ativo and m.motivo_suspensao = 'fator'),
+    'ativacoes_7_dias', (select count(*) from time_agentes.acessos a
+                          where a.visao = 'adm_membro_ativar' and a.resultado = 'ok'
+                            and a.em >= now() - interval '7 days'),
+    'resets_autenticador_7_dias', (select count(*) from time_agentes.acessos a
+                                    where a.visao = 'adm_membro_resetar_autenticador' and a.resultado = 'ok'
+                                      and a.em >= now() - interval '7 days'))
 $$;
 
 -- meus_projetos(): igual à 20261215b, mais 'alerta_autenticador' só para
@@ -160,7 +171,17 @@ begin
       v_res := 'negado_aal';
     elsif not m.ativo or not exists (select 1 from auth.users u where u.id = v_uid and u.deleted_at is null
                                          and (u.banned_until is null or u.banned_until <= now())) then
-      v_res := 'negado_inativo';
+      -- negado_inativo só com sessão aal2 viva: é a prova de presença que a
+      -- ativação exige (M1). Token de sessão já encerrada (por exemplo, depois
+      -- de "apagar autenticador") fica como negado_aal e não serve de prova.
+      if v_sid ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+         and exists (select 1 from auth.sessions s
+                      where s.id = v_sid::uuid and s.user_id = v_uid and s.aal::text = 'aal2'
+                        and (s.not_after is null or s.not_after > now())) then
+        v_res := 'negado_inativo';
+      else
+        v_res := 'negado_aal';
+      end if;
     else
       select count(*), (array_agg(f.id))[1], coalesce(bool_and(f.factor_type::text = 'totp'), false)
         into v_qtd, v_fator, v_totp
@@ -229,7 +250,22 @@ $$;
 -- Corrida com o reset (QA): a linha do membro é travada (for update) antes
 -- de ler os fatores; um reset em andamento termina antes, e a leitura
 -- seguinte já não vê o fator apagado.
+-- Prova de presença (gate da página, M1): sem a janela de 15 minutos, um
+-- login do Lab Dame ou do My Notes com autenticador podia ser incluído,
+-- ativado sem nunca ter entrado no painel e em seguida "resetado". Agora a
+-- ativação exige que a PRÓPRIA pessoa tenha tentado entrar no painel nos
+-- últimos 30 minutos, depois da última suspensão: linha dela em acessos com
+-- negado_inativo (a porta grava isso quando ela entra com senha e código e
+-- ainda não está ativa). Senão: pessoa_nao_entrou_no_painel.
 -- ---------------------------------------------------------------------
+create or replace function time_agentes._entrou_ha_pouco(p_user uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from time_agentes.acessos a join time_agentes.membros m on m.user_id = a.user_id
+                  where a.user_id = p_user and a.resultado = 'negado_inativo'
+                    and a.em >= now() - interval '30 minutes'
+                    and a.em >= coalesce(m.suspenso_em, '-infinity'::timestamptz))
+$$;
+
 create or replace function time_agentes_api.adm_membro_ativar(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare v_eu uuid := auth.uid(); v_adm uuid; v_recusa text;
@@ -243,12 +279,17 @@ begin
   elsif (select count(*) <> 1 or not coalesce(bool_and(f.factor_type::text = 'totp'), false)
            from auth.mfa_factors f where f.user_id = p_user and f.status::text = 'verified') then
     v_recusa := 'precisa_de_exatamente_um_autenticador';
+  elsif not time_agentes._entrou_ha_pouco(p_user) then
+    v_recusa := 'pessoa_nao_entrou_no_painel';
   end if;
   v_adm := time_agentes._porta('adm_membro_ativar', jsonb_build_object('alvo', p_user), null, true, false, v_recusa);
   if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
   if v_recusa is not null then return jsonb_build_object('erro', v_recusa); end if;
   perform 1 from time_agentes.membros where user_id = p_user for update;
   if not found then return '{"erro":"nao_e_membro"}'::jsonb; end if;
+  if not time_agentes._entrou_ha_pouco(p_user) then
+    return '{"erro":"pessoa_nao_entrou_no_painel"}'::jsonb;
+  end if;
   select count(*), (array_agg(f.id))[1], coalesce(bool_and(f.factor_type::text = 'totp'), false),
          (array_agg(f.created_at))[1], (array_agg(f.friendly_name))[1]
     into v_qtd, v_fator, v_totp, v_criado, v_nome
@@ -269,7 +310,9 @@ end $$;
 -- um membro JÁ ATIVADO ALGUMA VEZ (ativado_em preenchido): nunca o dele
 -- mesmo, nunca de login que não é membro nem de quem só foi incluído (o
 -- cadastro de logins é do projeto inteiro; sem esta regra, incluir + resetar
--- apagaria o autenticador de qualquer login do Lab Dame). Encerra as sessões
+-- apagaria o autenticador de qualquer login do Lab Dame). Esta regra só
+-- protege junto com a prova de presença da ativação (item 5): ser "já
+-- ativado" exige que a pessoa tenha entrado no painel. Encerra as sessões
 -- e deixa o membro suspenso até nova ativação presencial. Trava a linha do
 -- membro antes de mexer (corrida com a ativação).
 -- ---------------------------------------------------------------------
