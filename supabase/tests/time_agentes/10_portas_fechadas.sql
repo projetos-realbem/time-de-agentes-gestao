@@ -88,7 +88,7 @@ grant execute on function time_agentes_api.meus_projetos(), time_agentes_api.bac
   time_agentes_api.atividade_execucoes(int, text, text, text[], text, text, int), time_agentes_api.atividade_mensal(),
   time_agentes_api.adm_atividade_apagar_apelido(text), time_agentes_api.adm_vitrine_atividade(boolean) to authenticated;
 grant execute on function time_agentes_api.receber_backlog(jsonb, jsonb) to service_role;
-grant execute on function time_agentes_api.receber_aviso(jsonb, text) to service_role;
+grant execute on function time_agentes_api.receber_aviso(jsonb, text, text) to service_role;
 
 -- lista das tabelas e das chamadas, para os papéis
 create temp table _tabelas as
@@ -134,7 +134,10 @@ insert into _internas values
  ('_expirar_rodando', 'select time_agentes._expirar_rodando()::text'),
  ('_vitrine_atividade', 'select time_agentes._vitrine_atividade()::text'),
  ('_alertas_atividade', 'select time_agentes._alertas_atividade()::text'),
- ('_projeto_nome', 'select time_agentes._projeto_nome(''proj-a'')::text');
+ ('_projeto_nome', 'select time_agentes._projeto_nome(''proj-a'')::text'),
+ ('_envio', 'select time_agentes._envio()::text'),
+ ('_projetos_90_dias', 'select time_agentes._projetos_90_dias()::text'),
+ ('_dia_sp', 'select time_agentes._dia_sp()::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------
@@ -154,7 +157,7 @@ insert into _chk(teste, obtido, esperado) values
  ('anon: não grava cópia de backlog',
   pg_temp.um($q$select time_agentes_api.receber_backlog(pg_temp.claims(), '{}')::text$q$), 'erro'),
  ('anon: não grava aviso de atividade',
-  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64))::text$q$), 'erro'),
+  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64), repeat('a', 64))::text$q$), 'erro'),
  ('anon: vitrine responde, e sem projeto com vitrine ligada vem vazia',
   pg_temp.um($q$select jsonb_array_length(time_agentes_api.vitrine()->'projetos')::text$q$), '0');
 
@@ -180,7 +183,7 @@ insert into _chk(teste, obtido, esperado) values
  ('login comum: não grava cópia de backlog',
   pg_temp.um($q$select time_agentes_api.receber_backlog(pg_temp.claims(), '{}')::text$q$), 'erro'),
  ('login comum: não grava aviso de atividade',
-  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64))::text$q$), 'erro');
+  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64), repeat('a', 64))::text$q$), 'erro');
 
 -- ---------- admin do Lab Dame: com segundo fator e aal2, mas fora de membros ----------
 select set_config('request.jwt.claims', '{"email":"labdame@teste.invalid"}', true);

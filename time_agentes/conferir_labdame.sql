@@ -60,3 +60,42 @@ select rolname, rolsuper, rolbypassrls from pg_roles
 --    receber a chave nova (sb_secret_) numa variável própria (ver LEIAME, passo 7).
 --    Também no painel: Authentication > MFA com TOTP ligado; cadastro livre de login desligado;
 --    Settings > API > Exposed schemas (anotar a lista atual).
+
+-- =====================================================================
+-- 8. Antes da migration e (fase 2, atividade dos agentes). Rodar DEPOIS de
+--    a, b, c e d aplicadas; continua só de leitura.
+-- =====================================================================
+
+-- 8a. O que a migration e usa das anteriores. Esperado: 6 linhas, todas true.
+select o as objeto, to_regprocedure(o) is not null as existe
+  from unnest(array['time_agentes._porta(text,jsonb,text,boolean,boolean,text)', 'time_agentes._gate(text,jsonb,text,boolean,boolean)',
+                    'time_agentes._fechar()', 'time_agentes._numeros(text,boolean)', 'time_agentes_api.adm_vitrine(text,boolean)',
+                    'time_agentes_api.receber_backlog(jsonb,jsonb)']) o;
+select 'membros.ve_atividade' as objeto, exists (select 1 from information_schema.columns
+  where table_schema = 'time_agentes' and table_name = 'membros' and column_name = 've_atividade') as existe;
+
+-- 8b. Nada da fase 2 existe ainda (primeira aplicação). Esperado: 0 linhas.
+--     Se a migration e já tiver sido aplicada numa versão anterior desta
+--     branch, aparecem as tabelas e a função antiga receber_aviso(jsonb, text);
+--     a migration as mantém (create if not exists) e troca a função.
+select c.relname from pg_class c
+ where c.relnamespace = 'time_agentes'::regnamespace
+   and c.relname in ('projeto_pastas', 'execucoes', 'execucoes_mensal', 'contadores', 'atividade_config', 'atividade_estado');
+select p.oid::regprocedure from pg_proc p
+ where p.pronamespace = 'time_agentes_api'::regnamespace and p.proname = 'receber_aviso';
+
+-- 8c. Fuso de São Paulo e funções que a migration usa. Esperado: true, true.
+select exists (select 1 from pg_timezone_names where name = 'America/Sao_Paulo') as fuso_sp,
+       to_regprocedure('sha256(bytea)') is not null as sha256;
+
+-- 8d. Regra atual dos resultados de acessos (a migration e acrescenta
+--     'negado_atividade'). Esperado: 1 linha com a lista da migration c.
+select conname, pg_get_constraintdef(oid) from pg_constraint
+ where conrelid = 'time_agentes.acessos'::regclass and conname = 'acessos_resultado_check';
+
+-- 8e. pg_cron (opcional, para agendar a guarda): esperado 0 ou 1 linha; a
+--     migration não depende dele.
+select extname, extversion from pg_extension where extname = 'pg_cron';
+
+-- 8f. Depois de publicar a ta-aviso, conferir a origem com chamada real
+--     (LEIAME, "Conferir a origem depois da publicação"). Não é SQL.

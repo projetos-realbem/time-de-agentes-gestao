@@ -12,14 +12,20 @@
 --   execucoes         uma linha por execução de agente; guarda de 90 dias
 --   execucoes_mensal  o que sobra depois de 90 dias: mês, agente, situação,
 --                     quantidade, duração total. Sem apelido, projeto ou ids.
---   contadores        limites de volume por hora (apelido e origem só
---                     embaralhados; nunca o endereço de rede); guarda de 2 dias
---                     (as linhas "estouro", sem apelido nem origem: 7 dias, para
---                     o alerta da tela)
+--                     Guardado 24 meses (decisão do dono, 15/12/2026; B5).
+--   contadores        limites de volume por hora e teto do dia (apelido e
+--                     origem só embaralhados com HMAC na função; nunca o
+--                     endereço de rede nem o apelido); guarda de 2 dias (as
+--                     linhas "estouro", sem apelido nem origem: 7 dias, para o
+--                     alerta da tela)
 --   atividade_config  uma linha: atividade na vitrine pública (nasce desligada)
+--   atividade_estado  uma linha, sem pessoa: primeiro e último aviso aceitos
+--                     (continua valendo depois que a guarda leva o detalhe)
 --
 -- Funções novas:
---   recebimento   receber_aviso(aviso, origem)   só service_role (função ta-aviso)
+--   recebimento   receber_aviso(aviso, origem, resumo_apelido)  só service_role
+--                 (função ta-aviso); avisos inicio, fim (com resultado), falha
+--                 e fim_sessao
 --   gestão        atividade_resumo, atividade_execucoes, atividade_mensal
 --                 (membro ativo + aal2 + fator preso + ve_atividade, ou administrador)
 --   administração adm_atividade_apagar_apelido, adm_vitrine_atividade
@@ -37,7 +43,8 @@
 --
 -- Regras de C2 que este arquivo garante: nenhuma consulta devolve taxa,
 -- total, ordenação ou agrupamento por apelido. O apelido só aparece na lista
--- de execuções (atividade_execucoes) e como filtro dela.
+-- de execuções (atividade_execucoes) QUANDO ela é filtrada por apelido (M2 do
+-- gate OWASP da fase 2); sem o filtro, as linhas vêm sem apelido.
 -- Mesmo padrão das anteriores: SECURITY DEFINER, search_path vazio, porta
 -- time_agentes._porta (registra cada consulta em acessos), _fechar() no fim e
 -- liberações repetidas uma a uma.
@@ -60,19 +67,23 @@ $$;
 create or replace function time_agentes._prazo_sem_sinal()
 returns interval language sql immutable set search_path = '' as $$ select interval '3 hours' $$;
 
--- Limites por hora, independentes (C6). Contados nesta ordem: apelido, origem,
--- global. Aviso recusado por um limite não conta nos seguintes, então um
--- apelido (ou uma origem) que abusa não esgota o global dos outros.
--- O global é alto de propósito: não pode servir de interruptor.
+-- Limites (C6; gate OWASP da fase 2, M1). Por hora: apelido 60, origem 120,
+-- global 600; por dia (de São Paulo): 1.500 execuções novas. Do tamanho de um
+-- time de até 20 pessoas e várias vezes abaixo do que enche o banco dividido
+-- com o Lab Dame e o My Notes em semanas.
+-- Ordem: o global e o teto do dia são conferidos ANTES de criar qualquer
+-- contador (só leitura); depois apelido, origem e global são somados. Aviso
+-- recusado por um limite não conta nos seguintes, então um apelido (ou uma
+-- origem) que abusa não esgota o global dos outros.
 create or replace function time_agentes._limite(p_tipo text)
 returns int language sql immutable set search_path = '' as $$
-  select case p_tipo when 'apelido' then 120 when 'origem' then 600 when 'global' then 6000 end
+  select case p_tipo when 'apelido' then 60 when 'origem' then 120 when 'global' then 600 when 'diario' then 1500 end
 $$;
 
--- Resumo SHA-256 em hexadecimal (chave dos contadores).
-create or replace function time_agentes._resumo(p text)
-returns text language sql immutable set search_path = '' as $$
-  select encode(sha256(convert_to(coalesce(p, ''), 'UTF8')), 'hex')
+-- Dia de São Paulo (janela do teto diário)
+create or replace function time_agentes._dia_sp()
+returns timestamptz language sql stable set search_path = '' as $$
+  select date_trunc('day', now() at time zone 'America/Sao_Paulo') at time zone 'America/Sao_Paulo'
 $$;
 
 -- Situação como deve ser mostrada: "rodando" velho é "sem sinal", mesmo que a
@@ -135,10 +146,12 @@ create table if not exists time_agentes.execucoes_mensal (
   primary key (mes, agente, situacao)
 );
 
--- chave: "apelido:" ou "origem:" + resumo SHA-256; "global"; "guarda" (marca a
+-- chave: "apelido:" ou "origem:" + resumo HMAC-SHA-256 feito na função com o
+-- segredo TA_AVISO_SAL (B2: nada de resumo sem sal, que se desfaz por
+-- dicionário); "global"; "diario" (execuções novas do dia); "guarda" (marca a
 -- guarda do dia); "estouro:<limite>" (quantas recusas por limite, BAIXO 3).
 create table if not exists time_agentes.contadores (
-  chave      text not null check (chave ~ '^(global|guarda|(apelido|origem):[0-9a-f]{64}|estouro:(apelido|origem|global))$'),
+  chave      text not null check (chave ~ '^(global|guarda|diario|(apelido|origem):[0-9a-f]{64}|estouro:(apelido|origem|global|diario))$'),
   janela     timestamptz not null,
   quantidade int not null default 0 check (quantidade >= 0),
   primary key (chave, janela)
@@ -150,6 +163,17 @@ create table if not exists time_agentes.atividade_config (
   vitrine_ligada boolean not null default false
 );
 insert into time_agentes.atividade_config(id, vitrine_ligada) values (true, false) on conflict (id) do nothing;
+
+-- Estado do envio, sem pessoa (QA, baixo 4): primeiro e último aviso aceitos.
+-- Gravado pelo recebimento e completado pela guarda com o que ela leva para o
+-- total mensal, então "último aviso" e "dias sem aviso" continuam valendo
+-- depois de 90 dias. Nulo só se nunca chegou aviso.
+create table if not exists time_agentes.atividade_estado (
+  id                boolean primary key default true check (id),
+  primeiro_aviso_em timestamptz,
+  ultimo_aviso_em   timestamptz
+);
+insert into time_agentes.atividade_estado(id) values (true) on conflict (id) do nothing;
 
 -- RLS ligada em todas as tabelas (também as novas) e nenhuma policy (C4)
 do $$
@@ -173,22 +197,32 @@ returns void language sql volatile security definer set search_path = '' as $$
 $$;
 
 -- Tudo o que tem mais de 90 dias é somado em execucoes_mensal (sem apelido,
--- projeto nem ids) e apagado. Contadores: 2 dias. Pode rodar quantas vezes
--- quiser; depois de uma pausa longa, limpa o atraso inteiro de uma vez.
+-- projeto nem ids) e apagado; o primeiro e o último horário do que sai ficam
+-- em atividade_estado (sem pessoa). Total mensal: 24 meses (B5). Contadores:
+-- 2 dias. Pode rodar quantas vezes quiser; depois de uma pausa longa, limpa o
+-- atraso inteiro de uma vez.
 create or replace function time_agentes._guardar_atividade()
 returns void language plpgsql volatile security definer set search_path = '' as $$
 begin
   perform time_agentes._expirar_rodando();
   with velhas as (
     delete from time_agentes.execucoes where inicio < now() - interval '90 days'
-    returning agente, situacao, inicio, duracao_s)
-  insert into time_agentes.execucoes_mensal as m (mes, agente, situacao, quantidade, duracao_total_s)
-  select date_trunc('month', v.inicio at time zone 'America/Sao_Paulo')::date, v.agente, v.situacao,
-         count(*), coalesce(sum(v.duracao_s), 0)
-    from velhas v group by 1, 2, 3
-  on conflict (mes, agente, situacao) do update
-     set quantidade = m.quantidade + excluded.quantidade,
-         duracao_total_s = m.duracao_total_s + excluded.duracao_total_s;
+    returning agente, situacao, inicio, fim, duracao_s),
+  soma as (
+    insert into time_agentes.execucoes_mensal as m (mes, agente, situacao, quantidade, duracao_total_s)
+    select date_trunc('month', v.inicio at time zone 'America/Sao_Paulo')::date, v.agente, v.situacao,
+           count(*), coalesce(sum(v.duracao_s), 0)
+      from velhas v group by 1, 2, 3
+    on conflict (mes, agente, situacao) do update
+       set quantidade = m.quantidade + excluded.quantidade,
+           duracao_total_s = m.duracao_total_s + excluded.duracao_total_s)
+  update time_agentes.atividade_estado s
+     set primeiro_aviso_em = least(s.primeiro_aviso_em, (select min(v.inicio) from velhas v)),
+         ultimo_aviso_em = greatest(s.ultimo_aviso_em, (select max(greatest(v.inicio, v.fim)) from velhas v))
+   where s.id and exists (select 1 from velhas);
+  -- total mensal: fica o mês corrente e os 24 anteriores; o resto sai
+  delete from time_agentes.execucoes_mensal
+   where mes < (date_trunc('month', now() at time zone 'America/Sao_Paulo') - interval '24 months')::date;
   -- limites: 2 dias; estouros (sem apelido nem origem): 7 dias, o alerta da tela
   delete from time_agentes.contadores
    where (chave not like 'estouro:%' and janela < now() - interval '2 days')
@@ -225,53 +259,86 @@ end $$;
 -- ---------------------------------------------------------------------
 -- 3. Recebimento do aviso (só a função ta-aviso, com a chave de serviço).
 -- A função já conferiu a chave de envio e o formato; aqui tudo se repete.
---   p_aviso   {tipo, agente, pasta, apelido, versao, sessao, execucao}, só isso
---   p_origem  resumo HMAC-SHA-256 (hex) do endereço de rede, feito na função
---             com um segredo; o endereço em claro nunca chega ao banco
+--   p_aviso            lista fechada de campos, que depende do tipo:
+--     inicio      tipo, agente, pasta, apelido, versao, sessao, execucao
+--     fim         os mesmos e resultado (ok | falhou | interrompido)
+--     falha       tipo, agente, apelido, versao, sessao, resultado (falhou |
+--                 interrompido). Vem do PostToolUseFailure da ferramenta de
+--                 agente, que não traz o identificador da execução.
+--     fim_sessao  tipo, apelido, versao, sessao. Vem do SessionEnd.
+--   p_origem           resumo HMAC-SHA-256 (hex) do endereço de rede, feito na
+--                      função com um segredo; o endereço em claro nunca chega
+--   p_resumo_apelido   resumo HMAC-SHA-256 (hex) do apelido em minúsculas, com
+--                      o mesmo segredo; só para o limite por apelido (B2)
 -- Resposta: {"resultado": "aceito" | "ignorado" | "recusado", "motivo"?}
 --   recusado/formato  campo a mais, a menos, de outro tipo ou fora do formato
---                     (inclusive início com identificador fora do formato)
---   recusado/limite   passou um dos três limites da hora
---   ignorado          início repetido de uma execução ainda "rodando"; ou fim
---                     sem início casado (decisão: não cria linha; ver LEIAME)
+--   recusado/limite   passou um dos limites (hora ou teto do dia)
+--   ignorado          início repetido de uma execução ainda "rodando"; fim ou
+--                     falha sem execução casada; fim_sessao sem nada rodando
 -- ---------------------------------------------------------------------
-create or replace function time_agentes_api.receber_aviso(p_aviso jsonb, p_origem text)
+drop function if exists time_agentes_api.receber_aviso(jsonb, text);
+create or replace function time_agentes_api.receber_aviso(p_aviso jsonb, p_origem text, p_resumo_apelido text)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 declare
-  c_campos constant text[] := array['tipo', 'agente', 'pasta', 'apelido', 'versao', 'sessao', 'execucao'];
   v_hora timestamptz := date_trunc('hour', now());
-  v_tipo text; v_agente text; v_pasta text; v_apelido text; v_versao text; v_sessao text; v_exec text;
+  v_campos text[];
+  v_tipo text; v_agente text; v_pasta text; v_apelido text; v_versao text; v_sessao text; v_exec text; v_res text;
   v_projeto text; v_n int; v_id bigint;
 begin
   -- formato (recusa barata: nada é gravado)
-  if jsonb_typeof(p_aviso) is distinct from 'object'
-     or length(p_aviso::text) > 1000
-     or (select count(*) from jsonb_object_keys(p_aviso)) <> cardinality(c_campos)
-     or exists (select 1 from jsonb_object_keys(p_aviso) k where k <> all (c_campos))
-     or exists (select 1 from unnest(c_campos) k where jsonb_typeof(p_aviso->k) is distinct from 'string')
-     or coalesce(p_origem, '') !~ '^[0-9a-f]{64}$' then
+  if jsonb_typeof(p_aviso) is distinct from 'object' or length(p_aviso::text) > 1000
+     or coalesce(p_origem, '') !~ '^[0-9a-f]{64}$' or coalesce(p_resumo_apelido, '') !~ '^[0-9a-f]{64}$' then
+    return '{"resultado":"recusado","motivo":"formato"}'::jsonb;
+  end if;
+  v_campos := case p_aviso->>'tipo'
+    when 'inicio' then array['tipo', 'agente', 'pasta', 'apelido', 'versao', 'sessao', 'execucao']
+    when 'fim' then array['tipo', 'agente', 'pasta', 'apelido', 'versao', 'sessao', 'execucao', 'resultado']
+    when 'falha' then array['tipo', 'agente', 'apelido', 'versao', 'sessao', 'resultado']
+    when 'fim_sessao' then array['tipo', 'apelido', 'versao', 'sessao'] end;
+  if v_campos is null
+     or (select count(*) from jsonb_object_keys(p_aviso)) <> cardinality(v_campos)
+     or exists (select 1 from jsonb_object_keys(p_aviso) k where k <> all (v_campos))
+     or exists (select 1 from unnest(v_campos) k where jsonb_typeof(p_aviso->k) is distinct from 'string') then
     return '{"resultado":"recusado","motivo":"formato"}'::jsonb;
   end if;
   v_tipo := p_aviso->>'tipo'; v_agente := p_aviso->>'agente'; v_pasta := p_aviso->>'pasta';
   v_apelido := p_aviso->>'apelido'; v_versao := p_aviso->>'versao';
-  v_sessao := p_aviso->>'sessao'; v_exec := p_aviso->>'execucao';
-  if v_tipo not in ('inicio', 'fim')
-     or not (v_agente = any (time_agentes._agentes()))
-     or v_apelido !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$'
+  v_sessao := p_aviso->>'sessao'; v_exec := p_aviso->>'execucao'; v_res := p_aviso->>'resultado';
+  -- campos ausentes no tipo ficam nulos e não são conferidos
+  if v_apelido !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$'
      or v_versao !~ '^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$'
      or v_sessao !~ '^[0-9a-f]{32}$'
-     or v_exec !~ '^[0-9a-f]{32}$'
-     or length(v_pasta) not between 1 and 100 then
+     or (v_agente is not null and not (v_agente = any (time_agentes._agentes())))
+     or (v_tipo in ('inicio', 'fim') and (v_exec !~ '^[0-9a-f]{32}$' or length(v_pasta) not between 1 and 100))
+     or (v_tipo = 'fim' and v_res not in ('ok', 'falhou', 'interrompido'))
+     or (v_tipo = 'falha' and v_res not in ('falhou', 'interrompido')) then
     return '{"resultado":"recusado","motivo":"formato"}'::jsonb;
   end if;
 
   perform time_agentes._guarda_do_dia();
   perform time_agentes._expirar_rodando();
 
-  -- limites (C6): apelido, depois origem, depois global; quem passa de um
-  -- limite não conta nos seguintes
+  -- limites (C6, M1). Primeiro só leitura: global da hora e, no início, o teto
+  -- do dia; acima deles, recusa sem criar contador de apelido nem de origem.
+  select coalesce(sum(c.quantidade), 0) into v_n from time_agentes.contadores c
+   where c.chave = 'global' and c.janela = v_hora;
+  if v_n >= time_agentes._limite('global') then
+    insert into time_agentes.contadores as c (chave, janela, quantidade) values ('estouro:global', v_hora, 1)
+    on conflict (chave, janela) do update set quantidade = c.quantidade + 1;
+    return '{"resultado":"recusado","motivo":"limite"}'::jsonb;
+  end if;
+  if v_tipo = 'inicio' then
+    select coalesce(sum(c.quantidade), 0) into v_n from time_agentes.contadores c
+     where c.chave = 'diario' and c.janela = time_agentes._dia_sp();
+    if v_n >= time_agentes._limite('diario') then
+      insert into time_agentes.contadores as c (chave, janela, quantidade) values ('estouro:diario', v_hora, 1)
+      on conflict (chave, janela) do update set quantidade = c.quantidade + 1;
+      return '{"resultado":"recusado","motivo":"limite"}'::jsonb;
+    end if;
+  end if;
+  -- depois somam: apelido, origem e global; quem passa de um não conta nos seguintes
   insert into time_agentes.contadores as c (chave, janela, quantidade)
-  values ('apelido:' || time_agentes._resumo(lower(v_apelido)), v_hora, 1)
+  values ('apelido:' || p_resumo_apelido, v_hora, 1)
   on conflict (chave, janela) do update set quantidade = c.quantidade + 1
   returning c.quantidade into v_n;
   if v_n > time_agentes._limite('apelido') then
@@ -292,6 +359,7 @@ begin
   values ('global', v_hora, 1)
   on conflict (chave, janela) do update set quantidade = c.quantidade + 1
   returning c.quantidade into v_n;
+  -- avisos simultâneos podem ter passado juntos pela leitura acima
   if v_n > time_agentes._limite('global') then
     insert into time_agentes.contadores as c (chave, janela, quantidade) values ('estouro:global', v_hora, 1)
     on conflict (chave, janela) do update set quantidade = c.quantidade + 1;
@@ -308,19 +376,48 @@ begin
     on conflict (sessao, execucao) where situacao = 'rodando' do nothing
     returning id into v_id;
     if v_id is null then return '{"resultado":"ignorado"}'::jsonb; end if;
-    return '{"resultado":"aceito"}'::jsonb;
+    insert into time_agentes.contadores as c (chave, janela, quantidade) values ('diario', time_agentes._dia_sp(), 1)
+    on conflict (chave, janela) do update set quantidade = c.quantidade + 1;
+
+  elsif v_tipo = 'fim' then
+    -- fecha a execução aberta mais recente com os mesmos identificadores,
+    -- agente e apelido ("rodando" ou já "sem sinal": o agente terminou de fato)
+    update time_agentes.execucoes e
+       set situacao = v_res, fim = now(), duracao_s = greatest(0, floor(extract(epoch from now() - e.inicio)))::int
+     where e.id = (select x.id from time_agentes.execucoes x
+                    where x.sessao = v_sessao and x.execucao = v_exec and x.agente = v_agente
+                      and lower(x.apelido) = lower(v_apelido) and x.situacao in ('rodando', 'sem_sinal')
+                    order by x.inicio desc, x.id desc limit 1
+                    for update);
+    if not found then return '{"resultado":"ignorado"}'::jsonb; end if;
+
+  elsif v_tipo = 'falha' then
+    -- Sem o identificador da execução: fecha a mais recente da mesma sessão,
+    -- agente e apelido que ainda está aberta. Se não houver, a que fechou como
+    -- ok há até 2 minutos (o SubagentStop pode chegar antes da falha; os dois
+    -- avisos saem em segundo plano). Fim e duração de quem já fechou ficam.
+    update time_agentes.execucoes e
+       set situacao = v_res, fim = coalesce(e.fim, now()),
+           duracao_s = coalesce(e.duracao_s, greatest(0, floor(extract(epoch from now() - e.inicio)))::int)
+     where e.id = (select x.id from time_agentes.execucoes x
+                    where x.sessao = v_sessao and x.agente = v_agente and lower(x.apelido) = lower(v_apelido)
+                      and (x.situacao in ('rodando', 'sem_sinal')
+                           or (x.situacao = 'ok' and x.fim >= now() - interval '2 minutes'))
+                    order by (x.situacao = 'ok'), x.inicio desc, x.id desc limit 1
+                    for update);
+    if not found then return '{"resultado":"ignorado"}'::jsonb; end if;
+
+  else
+    -- fim_sessao: o que ainda roda nesta sessão (deste apelido) foi interrompido
+    update time_agentes.execucoes e
+       set situacao = 'interrompido', fim = now(), duracao_s = greatest(0, floor(extract(epoch from now() - e.inicio)))::int
+     where e.sessao = v_sessao and lower(e.apelido) = lower(v_apelido) and e.situacao = 'rodando';
+    if not found then return '{"resultado":"ignorado"}'::jsonb; end if;
   end if;
 
-  -- fim: fecha a execução aberta mais recente com os mesmos identificadores,
-  -- agente e apelido ("rodando" ou já "sem sinal": o agente terminou de fato)
-  update time_agentes.execucoes e
-     set situacao = 'ok', fim = now(), duracao_s = greatest(0, floor(extract(epoch from now() - e.inicio)))::int
-   where e.id = (select x.id from time_agentes.execucoes x
-                  where x.sessao = v_sessao and x.execucao = v_exec and x.agente = v_agente
-                    and lower(x.apelido) = lower(v_apelido) and x.situacao in ('rodando', 'sem_sinal')
-                  order by x.inicio desc, x.id desc limit 1
-                  for update);
-  if not found then return '{"resultado":"ignorado"}'::jsonb; end if;
+  update time_agentes.atividade_estado s
+     set primeiro_aviso_em = coalesce(s.primeiro_aviso_em, now()), ultimo_aviso_em = now()
+   where s.id;
   return '{"resultado":"aceito"}'::jsonb;
 end $$;
 
@@ -460,9 +557,33 @@ returns text language sql stable security definer set search_path = '' as $$
   select p.nome from time_agentes.projetos p where p.id = p_projeto
 $$;
 
+-- Primeiro e último aviso conhecidos, sem pessoa: o estado gravado pelo
+-- recebimento e pela guarda, completado pelo detalhe dos 90 dias. Nulos só se
+-- nunca chegou aviso (QA, baixo 4).
+create or replace function time_agentes._envio()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('primeiro_aviso_em', least(s.primeiro_aviso_em, d.primeiro),
+                            'ultimo_aviso_em', greatest(s.ultimo_aviso_em, d.ultimo))
+    from (select min(e.inicio) primeiro, max(greatest(e.inicio, e.fim)) ultimo
+            from time_agentes.execucoes e where e.inicio >= now() - interval '90 days') d
+    left join time_agentes.atividade_estado s on s.id
+$$;
+
+-- Projetos com execução nos 90 dias (filtro do Registro): cadastrados por
+-- nome, depois "(outro)", por último "(sem projeto)".
+create or replace function time_agentes._projetos_90_dias()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('projeto', t.projeto, 'projeto_nome', t.nome)
+                            order by t.grupo, t.nome, t.projeto), '[]'::jsonb)
+    from (select distinct e.projeto, time_agentes._projeto_nome(e.projeto) nome,
+                 case e.projeto when '(outro)' then 2 when '(sem projeto)' then 3 else 1 end grupo
+            from time_agentes.execucoes e where e.inicio >= now() - interval '90 days') t
+$$;
+
 -- Alertas de envio (BAIXO 3; spec v3, 5.6 e 9.2): eventos de limite dos
--- últimos 7 dias, agrupados só pelo TIPO de limite (sem apelido nem origem),
--- e dias desde o último aviso. Horas cheias: o contador é por hora.
+-- últimos 7 dias, agrupados só pelo TIPO de limite (apelido, origem, global,
+-- diario; sem apelido nem origem), e dias desde o último aviso (nulo só se
+-- nunca chegou aviso). Horas cheias: o contador é por hora.
 --   vezes        avisos recusados por aquele limite
 --   primeira_em  início da primeira hora com recusa
 --   ultima_em    fim da última hora com recusa (nunca depois de agora)
@@ -476,8 +597,8 @@ returns jsonb language sql stable security definer set search_path = '' as $$
                          from time_agentes.contadores c
                         where c.chave like 'estouro:%' and c.janela >= date_trunc('hour', now() - interval '7 days')
                         group by 1) t),
-    'dias_sem_aviso', (select floor(extract(epoch from now() - max(greatest(e.inicio, e.fim))) / 86400)::int
-                         from time_agentes.execucoes e where e.inicio >= now() - interval '90 days'))
+    'dias_sem_aviso', floor(extract(epoch from now() - (time_agentes._envio()->>'ultimo_aviso_em')::timestamptz)
+                            / 86400)::int)
 $$;
 
 -- ---------------------------------------------------------------------
@@ -547,24 +668,25 @@ begin
                            from (select e.*, time_agentes._situacao_efetiva(e.situacao, e.inicio) s
                                    from time_agentes.execucoes e where e.inicio >= v_desde) x
                           group by x.projeto) t),
-    'projetos_90_dias', (select coalesce(jsonb_agg(jsonb_build_object('projeto', t.projeto, 'projeto_nome', t.nome)
-                                                   order by t.grupo, t.nome, t.projeto), '[]'::jsonb)
-                           from (select distinct e.projeto, time_agentes._projeto_nome(e.projeto) nome,
-                                        case e.projeto when '(outro)' then 2 when '(sem projeto)' then 3 else 1 end grupo
-                                   from time_agentes.execucoes e where e.inicio >= now() - interval '90 days') t),
-    'envio', (select jsonb_build_object('primeiro_aviso_em', min(e.inicio), 'ultimo_aviso_em', max(greatest(e.inicio, e.fim)))
-                from time_agentes.execucoes e where e.inicio >= now() - interval '90 days'),
+    'projetos_90_dias', time_agentes._projetos_90_dias(),
+    'envio', time_agentes._envio(),
     'alertas', time_agentes._alertas_atividade());
 end $$;
 
 -- Aba Registro. Sempre da mais recente para a mais antiga
 -- (início, depois id), até 100 por página. Cursor opaco: "c" + id da última
 -- linha em hexadecimal; a próxima página continua depois dela (se ela já
--- tiver sido apagada, a resposta vem vazia). Com p_apelido: sem 'total'
--- (nada que conte por apelido). Em acessos: apelido só como true, nunca o
--- texto. Comparação do apelido: sem espaços nas pontas e sem diferença de
--- maiúsculas e minúsculas. Sem exportação nesta versão (decisão do dono,
--- 15/12/2026): nenhum parâmetro para isso.
+-- tiver sido apagada, a resposta vem vazia). Em acessos: apelido só como
+-- true, nunca o texto. Comparação do apelido: sem espaços nas pontas e sem
+-- diferença de maiúsculas e minúsculas. Sem exportação nesta versão (decisão
+-- do dono, 15/12/2026): nenhum parâmetro para isso.
+-- Gate OWASP da fase 2, M2 (C2 no servidor, não só na tela):
+--   sem p_apelido   as linhas NÃO trazem o apelido (ninguém monta a linha do
+--                   tempo de uma pessoa só paginando)
+--   com p_apelido   as linhas trazem o apelido; sem 'total'; página sempre de
+--                   100 (p_limite menor é ignorado, para não contar de 1 em 1)
+-- Primeira página (sem cursor): também 'projetos_90_dias', para o filtro de
+-- projetos do Registro aberto direto (QA).
 create or replace function time_agentes_api.atividade_execucoes(p_dias int default 30, p_agente text default null,
   p_projeto text default null, p_situacoes text[] default null, p_apelido text default null, p_cursor text default null,
   p_limite int default 100)
@@ -585,6 +707,7 @@ begin
       and (p_apelido is null or coalesce(v_apelido ~ '^[a-z0-9][a-z0-9._-]{0,39}$', false))
       and (p_cursor is null or p_cursor ~ '^c[0-9a-f]{1,15}$')
       and v_lim between 1 and 100;
+  if p_apelido is not null then v_lim := 100; end if;
   if time_agentes._porta_atividade('atividade_execucoes',
        jsonb_strip_nulls(jsonb_build_object('dias', p_dias, 'agente', left(p_agente, 40), 'projeto', left(p_projeto, 40),
          'situacoes', case when cardinality(p_situacoes) <= 5 then to_jsonb(p_situacoes) end,
@@ -609,7 +732,8 @@ begin
     from (select x.id, row_number() over (order by x.inicio desc, x.id desc) rn,
                  jsonb_build_object('agente', x.agente, 'projeto', x.projeto,
                    'projeto_nome', time_agentes._projeto_nome(x.projeto), 'situacao', x.s, 'inicio', x.inicio,
-                   'fim', x.fim, 'duracao_seg', x.duracao_s, 'apelido', x.apelido) j
+                   'fim', x.fim, 'duracao_seg', x.duracao_s)
+                   || case when p_apelido is not null then jsonb_build_object('apelido', x.apelido) else '{}'::jsonb end j
             from (select e.*, time_agentes._situacao_efetiva(e.situacao, e.inicio) s from time_agentes.execucoes e
                    where e.inicio >= v_desde
                      and (p_agente is null or e.agente = p_agente)
@@ -628,7 +752,9 @@ begin
   end if;
   return jsonb_build_object('execucoes', v_linhas, 'tem_mais', v_n > v_lim,
            'proximo', case when v_n > v_lim then 'c' || to_hex(v_ult) end)
-         || case when p_apelido is null then jsonb_build_object('total', v_total) else '{}'::jsonb end;
+         || case when p_apelido is null then jsonb_build_object('total', v_total) else '{}'::jsonb end
+         || case when p_cursor is null then jsonb_build_object('projetos_90_dias', time_agentes._projetos_90_dias())
+                 else '{}'::jsonb end;
 end $$;
 
 -- Totais por mês, por agente, sem projeto e sem apelido (spec v3, 9.4).
@@ -645,7 +771,7 @@ begin
     select coalesce(jsonb_agg(jsonb_build_object('mes', to_char(t.mes, 'YYYY-MM'), 'parcial', t.mes = v_mes_atual,
              'agente', t.agente, 'execucoes', t.n, 'ok', t.ok, 'nao_concluidas', t.nao, 'duracao_seg', t.dur)
              order by t.mes desc, t.agente), '[]'::jsonb)
-      from (select u.mes, u.agente, sum(u.q) n, sum(u.q) filter (where u.s = 'ok') ok,
+      from (select u.mes, u.agente, sum(u.q) n, coalesce(sum(u.q) filter (where u.s = 'ok'), 0) ok,
                    coalesce(sum(u.q) filter (where u.s in ('falhou', 'interrompido', 'sem_sinal')), 0) nao,
                    coalesce(sum(u.d), 0) dur
               from (select date_trunc('month', e.inicio at time zone 'America/Sao_Paulo')::date mes, e.agente,
@@ -693,7 +819,9 @@ begin
   return '{"ok":true}'::jsonb;
 end $$;
 
--- adm_projetos (c): igual, mais 'pastas' (lista em ordem alfabética)
+-- adm_projetos (c): igual, mais 'pastas' em cada projeto (lista em ordem
+-- alfabética) e 'vitrine_atividade' no topo (estado do botão da vitrine da
+-- atividade, QA baixo 5)
 create or replace function time_agentes_api.adm_projetos()
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
 begin
@@ -707,7 +835,8 @@ begin
              'pastas', coalesce((select jsonb_agg(pp.pasta order by pp.pasta) from time_agentes.projeto_pastas pp
                                   where pp.projeto_id = p.id), '[]'::jsonb))
              order by p.nome, p.id)
-      from time_agentes.projetos p), '[]'::jsonb));
+      from time_agentes.projetos p), '[]'::jsonb),
+    'vitrine_atividade', coalesce((select c.vitrine_ligada from time_agentes.atividade_config c where c.id), false));
 end $$;
 
 -- adm_projeto_salvar (b) com p_pastas, numa operação só (spec v3, 9.6):
@@ -889,6 +1018,6 @@ grant execute on function
 to authenticated;
 
 grant execute on function time_agentes_api.receber_backlog(jsonb, jsonb) to service_role;
-grant execute on function time_agentes_api.receber_aviso(jsonb, text) to service_role;
+grant execute on function time_agentes_api.receber_aviso(jsonb, text, text) to service_role;
 
 commit;
