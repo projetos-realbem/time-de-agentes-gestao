@@ -86,17 +86,29 @@
   }
   function titulo(t) { document.title = t + ' · Time de agentes da Realbem'; }
 
-  // Tela antes de entrar (sem barra do topo)
-  function telaSimples(tit, larga) {
-    const col = h('div', { class: larga ? 'coluna-larga' : 'coluna' }, h('p', { class: 'marca' }, 'Time de agentes da Realbem'));
+  // Logo da Realbem: versão para fundo claro e para fundo escuro, escolhida pelo tema do sistema.
+  // Arquivos liberados na política de conteúdo pelo endereço exato (img-src).
+  function logo(topo) {
+    const img = h('img', { src: 'marca/realbem-claro.png', alt: 'Realbem', class: topo ? 'logo logo-topo' : 'logo logo-entrada',
+      width: topo ? '140' : '200', height: topo ? '25' : '36' });
+    return h('picture', null, h('source', { media: '(prefers-color-scheme: dark)', srcset: 'marca/realbem-escuro.png' }), img);
+  }
+  // Moldura das telas antes de entrar (T1 a T4): cabeçalho da marca + cartão. Devolve o cartão.
+  function telaSimples(tit, larga, depois) {
+    const cartao = h('div', { class: 'cartao-entrada' + (larga ? ' largo' : '') });
     fecharPainel(false);
-    app.replaceChildren(h('main', { id: 'conteudo' }, col), rodape());
+    document.body.classList.add('fundo-pagina');
+    app.replaceChildren(h('main', { id: 'conteudo', class: 'moldura' },
+      h('header', { class: 'cab-marca' }, logo(false), h('h1', null, 'Time de agentes'),
+        h('p', { class: 'muted' }, 'Painel de gestão dos backlogs · acesso restrito')),
+      cartao, depois || null), rodape());
     titulo(tit);
-    return col;
+    return cartao;
   }
   // Tela depois de entrar (com barra do topo)
   function pagina(nav, tit) {
     fecharPainel(false);
+    document.body.classList.remove('fundo-pagina');
     const main = h('main', { id: 'conteudo' });
     for (let i = 2; i < arguments.length; i++) anexar(main, arguments[i]);
     app.replaceChildren(topo(nav), main, rodape());
@@ -106,9 +118,9 @@
   function topo(nav) {
     const link = (href, t, atual) => h('a', { href, 'aria-current': atual ? 'page' : null }, t);
     return h('header', { class: 'top' },
-      h('span', { class: 'marca' }, 'Time de agentes da Realbem'),
+      h('div', { class: 'marca' }, logo(true), h('span', { class: 'divisoria', 'aria-hidden': 'true' }), h('span', null, 'Time de agentes')),
       h('nav', { 'aria-label': 'Principal' },
-        link('#/', 'Projetos', nav === 'projetos'),
+        link('#/', 'Visão geral', nav === 'projetos'),
         S.admin ? link('#/admin/projetos', 'Administração', nav === 'admin') : null),
       h('div', { class: 'quem' },
         h('span', { class: 'email small muted' }, (S.user && S.user.email) || ''),
@@ -320,7 +332,9 @@
 
   function telaEntrada(op) {
     op = op || {};
-    const col = telaSimples('Entrar');
+    const col = telaSimples('Entrar', false, h('ul', { class: 'ajuda-entrada' },
+      h('li', null, h('span', { 'aria-hidden': 'true' }, '🔒'), h('span', null, 'Por segurança, nada fica guardado neste navegador: você entra de novo a cada vez que abre a página.')),
+      h('li', null, h('span', { 'aria-hidden': 'true' }, '?'), h('span', null, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.'))));
     const cEmail = campoTexto('E-mail', { type: 'email', autocomplete: 'username', value: op.email || '' });
     const cSenha = campoTexto('Senha', { type: 'password', autocomplete: 'current-password' });
     const inpSenha = cSenha.input;
@@ -334,11 +348,17 @@
     const caixaSenha = h('div', { class: 'senha' });
     cSenha.insertBefore(caixaSenha, inpSenha);
     caixaSenha.append(inpSenha, mostrar);
-    const msg = h('div', { class: 'msg-erro', role: 'alert' });
-    const btn = h('button', { type: 'submit', class: 'btn p' }, 'Entrar');
-    const form = h('form', { novalidate: true }, cEmail, cSenha, btn, msg);
+    const msg = h('div', { class: 'msg-caixa', role: 'alert' });
+    const btn = h('button', { type: 'submit', class: 'btn p largo' }, 'Entrar');
+    const form = h('form', { novalidate: true }, cEmail, cSenha, msg, btn);
+    const faixaSessao = op.sessaoTerminou
+      ? h('div', { class: 'faixa', role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '⏱'),
+        h('div', null, h('p', null, h('strong', null, 'A sua sessão terminou')),
+          h('p', null, 'Entre de novo para continuar. Por segurança, o painel não guarda a sessão neste navegador.')))
+      : null;
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
+      if (faixaSessao) faixaSessao.remove();
       msg.textContent = '';
       const email = cEmail.input.value.trim(), senha = inpSenha.value;
       cEmail.erro(email ? '' : 'Informe o e-mail.');
@@ -361,11 +381,8 @@
         await decidirFator(email);
       });
     });
-    anexar(col, [
-      op.sessaoTerminou ? faixa('info', 'ℹ', 'A sua sessão terminou. Entre de novo para continuar.') : null,
-      h('h1', null, 'Entrar'), form,
-      h('p', { class: 'muted small' }, 'Por segurança, nada fica guardado neste navegador: você entra de novo a cada vez que abre a página.'),
-      h('p', { class: 'muted small' }, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.')]);
+    anexar(col, [faixaSessao, h('h2', null, 'Entrar'),
+      h('p', { class: 'muted' }, 'Use o e-mail e a senha do seu login. Em seguida, vamos pedir o código do autenticador.'), form]);
     if (op.erro) msg.textContent = op.erro;
     (op.email ? inpSenha : cEmail.input).focus();
   }
@@ -434,7 +451,7 @@
     const cCod = campoCodigo('Código', enviar);
     const form = h('form', { novalidate: true }, cCod, btn, msg);
     form.addEventListener('submit', ev => { ev.preventDefault(); enviar(); });
-    anexar(col, [h('h1', null, 'Código do autenticador'),
+    anexar(col, [h('h2', null, 'Código do autenticador'),
       h('p', null, 'Abra o aplicativo autenticador no celular e digite o código de 6 números que aparece para o Time de agentes.'),
       form,
       botao('Voltar', 'discreto', async () => { await encerrarSemRecarregar(); telaEntrada({ email }); })]);
@@ -464,7 +481,7 @@
       await encerrarSemRecarregar();
       telaEntrada({ email: S.user && S.user.email });
     });
-    anexar(col, [h('h1', null, 'Cadastrar o autenticador'),
+    anexar(col, [h('h2', null, 'Cadastrar o autenticador'),
       faixa('info', 'ℹ', 'Faça este cadastro com um administrador do painel ao seu lado. Depois de cadastrar, mostre a ele o nome do autenticador: ele confere e ativa o seu acesso.'),
       area, cancelar]);
     let fatorId = null;
@@ -529,13 +546,13 @@
     const form = h('form', { novalidate: true }, cCod, btn, msg);
     form.addEventListener('submit', ev => { ev.preventDefault(); enviar(); });
     (area.replaceChildren(), anexar(area, [
-      h('h2', null, '1. Leia o QR code com o aplicativo'),
+      h('h3', null, '1. Leia o QR code com o aplicativo'),
       img,
       h('p', null, 'Não consegue ler o QR code? Digite esta chave no aplicativo:'),
       abrirApp,
       h('p', { class: 'chave' }, chaveAgrupada),
       copiar,
-      h('h2', null, '2. Digite o código que o aplicativo mostrar'),
+      h('h3', null, '2. Digite o código que o aplicativo mostrar'),
       form]));
     cCod.input.focus();
   }
@@ -544,7 +561,7 @@
   // T4. Acesso não liberado
   // ---------------------------------------------------------------------
   function telaAtivacaoPendente() {
-    const col = telaSimples('Autenticador cadastrado');
+    const col = telaSimples('Autenticador cadastrado', true);
     const c = S.cadastrado;
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
     const btn = botao('Já fui ativado, entrar no painel', 'p', () => ocupado(btn, 'Conferindo...', async () => {
@@ -553,7 +570,7 @@
       if (r === 'negado') msg.textContent = 'O acesso ainda não foi ativado. Confira com o administrador e clique de novo.';
       else if (r && r.erro) msg.textContent = r.erro;
     }));
-    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '✓ '), 'Autenticador cadastrado'),
+    anexar(col, [h('h2', null, h('span', { 'aria-hidden': 'true' }, '✓ '), 'Autenticador cadastrado'),
       h('p', null, 'Agora um administrador do painel precisa ativar o seu acesso. Mostre a ele esta tela.'),
       h('dl', { class: 'destaque-box' },
         h('dt', null, 'Nome do autenticador'), h('dd', null, c.nome),
@@ -564,7 +581,7 @@
   }
 
   function telaNaoLiberado() {
-    const col = telaSimples('Acesso não liberado');
+    const col = telaSimples('Acesso não liberado', true);
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
     const btn = botao('Conferir de novo', '', () => ocupado(btn, 'Conferindo...', async () => {
       msg.textContent = '';
@@ -593,7 +610,7 @@
         h('p', null, 'O aplicativo deixa de funcionar para este painel. Você vai cadastrar um novo agora e o administrador precisa ativá-lo.'),
         h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => d.close())));
     });
-    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'O seu acesso ao painel não está liberado'),
+    anexar(col, [h('h2', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'O seu acesso ao painel não está liberado'),
       h('p', null, 'O login e o código estão certos, mas este login não tem acesso ao painel agora. Isso acontece quando o acesso ainda não foi ativado, foi desativado, ou quando o autenticador mudou depois da ativação.'),
       h('p', null, 'Fale com um administrador do painel.'),
       btn, msg,
@@ -606,7 +623,7 @@
   function telaBloqueio() {
     const col = telaSimples('Acesso bloqueado');
     const b = botao('Sair', '', sair);
-    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Acesso bloqueado por segurança'),
+    anexar(col, [h('h2', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Acesso bloqueado por segurança'),
       h('p', null, 'Este login tem mais de um autenticador cadastrado. Para proteger o painel, o acesso fica bloqueado até um administrador conferir. Fale com um administrador do painel.'), b]);
     b.focus();
   }
@@ -626,7 +643,7 @@
     let d;
     try { d = await rpc('meus_projetos'); } catch (e) {
       if (e === ERRO_SESSAO) return;
-      col.replaceChildren(h('p', { class: 'marca' }, 'Time de agentes da Realbem'), erroCarga('os seus projetos', e, carregarInicio), botao('Sair', 'discreto', sair));
+      col.replaceChildren(erroCarga('os seus projetos', e, carregarInicio), botao('Sair', 'discreto', sair));
       return;
     }
     if (negado(d)) return S.cadastrado ? telaAtivacaoPendente() : telaNaoLiberado();
@@ -637,8 +654,7 @@
     S.meus = d; S.meusFresco = true; S.admin = !!d.admin_painel; S.logado = true;
     const pedida = S.rotaPedida; S.rotaPedida = '';
     if (pedida && /^#\/(projeto|admin)\//.test(pedida)) return ir(pedida);
-    const ps = d.projetos || [];
-    if (!S.admin && ps.length === 1) return ir('#/projeto/' + ps[0].id);
+    // a visão geral abre sempre, mesmo com um projeto só (adendo v2, 3.6)
     ir('#/');
   }
 
@@ -651,7 +667,9 @@
     S.navTok++;
     const r = location.hash.replace(/^#/, '') || '/';
     let m;
-    if (r === '/') return telaProjetos();
+    if (r === '/') return telaVisaoGeral();
+    // rotas reservadas para a fase 2 (Fluxo e Registro): só existem quando a visão estiver liberada
+    if ((m = /^\/(fluxo|registro)$/.exec(r)) && VISOES().indexOf(m[1]) >= 0) return telaVisaoGeral();
     if ((m = /^\/projeto\/([a-z0-9][a-z0-9-]{1,39})(?:\/(passos|diario))?$/.exec(r))) return telaBacklog(m[1], m[2] || 'itens');
     if ((m = /^\/admin\/(projetos|membros|acessos)$/.exec(r))) return telaAdmin(m[1]);
     ir('#/');
@@ -718,41 +736,119 @@
   }
 
   // ---------------------------------------------------------------------
-  // T5. Projetos
+  // Visão geral (adendo v2, seção 3): substitui a T5 "Projetos"
   // ---------------------------------------------------------------------
-  async function telaProjetos() {
+  // Vistas da página inicial. Na fase 1 só existe o backlog; a barra de abas só é
+  // desenhada com duas ou mais (na fase 2 entram 'fluxo' e 'registro' para quem tem ve_atividade).
+  const VISOES = () => ['backlog'];
+  const fmtN = n => Number(n).toLocaleString('pt-BR');
+  const temNumeros = p => !!(p && p.numeros && typeof p.numeros === 'object');
+  const diaLocal = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  function dataCurta(v) {
+    const d = dt(v);
+    if (!d) return '';
+    const dias = Math.round((diaLocal(new Date()) - diaLocal(d)) / 86400000);
+    if (dias === 0) return 'hoje, ' + fHora(v);
+    if (dias === 1) return 'ontem, ' + fHora(v);
+    return fData(v);
+  }
+  const comAlerta = p => alertas(p.copia).length > 0 || parado(p.copia);
+
+  // um cartão de número: dt = rótulo, dd = valor, segundo dd = complemento
+  function cartaoNumero(rotulo, valor, compl, opcoes) {
+    const o = opcoes || {};
+    return h('div', { class: 'num' },
+      h('dt', null, rotulo),
+      h('dd', { class: 'valor' + (o.texto ? ' valor-texto' : '') }, valor === null || valor === undefined ? vazioTraco() : valor),
+      compl ? h('dd', { class: 'compl' + (o.tipo ? ' ' + o.tipo : '') }, o.ic ? h('span', { 'aria-hidden': 'true' }, o.ic + ' ') : null, compl) : null);
+  }
+
+  function fileiraNumeros(ps) {
+    const n = ps.length;
+    const comN = ps.filter(temNumeros);
+    const semCopia = n - comN.length;
+    const soma = k => comN.reduce((t, p) => t + (Number(p.numeros[k]) || 0), 0);
+    const nenhum = comN.length === 0;
+    const k = ps.filter(comAlerta).length;
+    const desde = new Date(Date.now() - 30 * 86400000);
+    const complAbertos = nenhum ? 'Aparece quando chegar a primeira cópia'
+      : (semCopia ? 'Em ' + comN.length + ' de ' + n + ' projetos; ' + semCopia + ' ainda sem cópia' : 'Aberto, em andamento ou aguardando');
+    const val = key => (nenhum ? null : fmtN(soma(key)));
+    const complN = t => (nenhum ? 'Aparece quando chegar a primeira cópia' : t);
+    // última cópia: a mais recente e a mais antiga
+    const copias = ps.filter(p => p.copia && p.copia.ultima_copia && dt(p.copia.ultima_copia.em))
+      .map(p => ({ p, em: p.copia.ultima_copia.em, t: dt(p.copia.ultima_copia.em).getTime() }));
+    copias.sort((a, b) => b.t - a.t);
+    const nuncaCopia = n - copias.length;
+    let complCopia = null;
+    if (nuncaCopia) complCopia = nuncaCopia + (nuncaCopia === 1 ? ' projeto ainda sem cópia' : ' projetos ainda sem cópia');
+    else if (copias.length > 1) { const v = copias[copias.length - 1]; complCopia = 'A mais antiga: ' + dataCurta(v.em) + ', ' + v.p.nome; }
+    return h('dl', { class: 'fileira' },
+      cartaoNumero('Projetos', fmtN(n), k ? k + ' com alerta na cópia' : 'Cópias sem alerta', { tipo: k ? 'c-warn' : 'c-ok', ic: k ? '⚠' : '✓' }),
+      cartaoNumero('Itens em aberto', val('abertos'), complAbertos),
+      cartaoNumero('Prioridade 1', val('prioridade_1'), complN('Em aberto')),
+      cartaoNumero('Em andamento', val('andamento'), complN('Dos itens em aberto')),
+      cartaoNumero('Concluídos em 30 dias', val('concluidos_30_dias'), complN('Desde ' + fData(desde))),
+      cartaoNumero('Última cópia', copias.length ? dataCurta(copias[0].em) : null, complCopia, { texto: true }));
+  }
+
+  function numerosProjeto(p) {
+    if (!temNumeros(p)) return h('p', { class: 'small muted' }, 'Os números aparecem quando chegar a primeira cópia.');
+    const v = k => (p.numeros[k] === null || p.numeros[k] === undefined ? null : fmtN(p.numeros[k]));
+    const curto = (vis, leitor) => [h('span', { 'aria-hidden': 'true' }, vis), h('span', { class: 'sr' }, leitor)];
+    return h('dl', { class: 'num-proj' },
+      h('div', null, h('dt', null, 'Em aberto'), h('dd', null, valorOuTraco(v('abertos')))),
+      h('div', null, h('dt', null, curto('P1', 'Prioridade 1')), h('dd', null, valorOuTraco(v('prioridade_1')))),
+      h('div', null, h('dt', null, 'Em andamento'), h('dd', null, valorOuTraco(v('andamento')))),
+      h('div', null, h('dt', null, curto('Concluídos 30 d', 'Concluídos em 30 dias')), h('dd', null, valorOuTraco(v('concluidos_30_dias')))));
+  }
+  const valorOuTraco = v => (v === null ? vazioTraco() : v);
+
+  function cartaoProjeto(p) {
+    return h('a', { class: 'cartao link cartao-proj', href: '#/projeto/' + p.id },
+      h('span', { class: 'titulo', title: p.nome }, p.nome),
+      h('div', { class: 'mono small muted' }, p.id),
+      (p.vitrine_publica || p.ve_seguranca) ? h('div', { class: 'selos' },
+        p.vitrine_publica ? h('span', { class: 'selo' }, h('span', { 'aria-hidden': 'true' }, '🌐'), 'Vitrine pública') : null,
+        p.ve_seguranca ? h('span', { class: 'selo seg' }, h('span', { 'aria-hidden': 'true' }, '🔒'), 'Você vê itens de segurança') : null) : null,
+      numerosProjeto(p),
+      h('div', { class: 'small' }, linhaCopia(p.copia)),
+      linhasAlertaCartao(p.copia),
+      h('span', { class: 'abrir', 'aria-hidden': 'true' }, 'Abrir o backlog →'));
+  }
+
+  async function telaVisaoGeral() {
     const tok = S.navTok;
     S.proj = null; S.dados = null; S.sinc = null;
+    const cab = apoio => h('div', { class: 'cab-vg' }, h('h1', null, 'Visão geral'), apoio ? h('p', { class: 'muted' }, apoio) : null);
+    const mostrar = function () { pagina.apply(null, ['projetos', 'Visão geral'].concat([].slice.call(arguments))); document.body.classList.add('fundo-pagina'); };
     if (!S.meusFresco) {
-      pagina('projetos', 'Projetos', h('h1', null, 'Projetos'), carregando('Carregando os seus projetos...'));
+      mostrar(cab(null), carregando('Carregando a visão geral...'));
       let d;
       try { d = await rpc('meus_projetos'); } catch (e) {
         if (e === ERRO_SESSAO) return;
-        return pagina('projetos', 'Projetos', h('h1', null, 'Projetos'), erroCarga('os seus projetos', e, telaProjetos));
+        return mostrar(cab(null), erroCarga('a visão geral', e, telaVisaoGeral));
       }
       if (tok !== S.navTok) return;
       if (negado(d)) { S.logado = false; return telaNaoLiberado(); }
       S.meus = d; S.admin = !!d.admin_painel;
     }
     S.meusFresco = false;
-    const ps = S.meus.projetos || [];
-    let corpo;
-    if (!ps.length) {
-      corpo = S.admin
+    const ps = Array.isArray(S.meus.projetos) ? S.meus.projetos : [];
+    const n = ps.length;
+    const apoio = S.admin ? 'Backlog dos ' + n + ' projetos cadastrados.'
+      : (n === 1 ? 'Backlog do projeto que você acompanha.' : 'Backlog dos ' + n + ' projetos que você acompanha.');
+    if (!n) {
+      return mostrar(cab(null), faixaAlertaAutenticador(), S.admin
         ? vazio('Nenhum projeto cadastrado ainda.', h('a', { class: 'btn p', href: '#/admin/projetos' }, 'Cadastrar o primeiro projeto'))
-        : vazio('Você ainda não tem nenhum projeto liberado. Peça a um administrador do painel para ligar você a um projeto.');
-    } else {
-      corpo = h('ul', { class: 'grade' }, ps.map(p => h('li', null,
-        h('a', { class: 'cartao link', href: '#/projeto/' + p.id },
-          h('span', { class: 'titulo', title: p.nome }, p.nome),
-          h('div', { class: 'mono small muted' }, p.id),
-          (p.vitrine_publica || p.ve_seguranca) ? h('div', { class: 'selos' },
-            p.vitrine_publica ? h('span', { class: 'selo' }, h('span', { 'aria-hidden': 'true' }, '🌐'), 'Vitrine pública') : null,
-            p.ve_seguranca ? h('span', { class: 'selo seg' }, h('span', { 'aria-hidden': 'true' }, '🔒'), 'Você vê itens de segurança') : null) : null,
-          h('div', { class: 'small' }, linhaCopia(p.copia)),
-          linhasAlertaCartao(p.copia)))));
+        : vazio('Você ainda não tem nenhum projeto liberado. Peça a um administrador do painel para ligar você a um projeto.'));
     }
-    pagina('projetos', 'Projetos', h('h1', null, 'Projetos'), faixaAlertaAutenticador(), corpo);
+    mostrar(cab(apoio), faixaAlertaAutenticador(),
+      h('section', { 'aria-labelledby': 'numeros-t' }, h('h2', { id: 'numeros-t', class: 'sr' }, 'Números do backlog'), fileiraNumeros(ps),
+        ps.some(p => p.ve_seguranca) ? h('p', { class: 'small muted nota-seg' }, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Os números incluem os itens de segurança dos projetos em que você os vê.') : null),
+      h('section', { 'aria-labelledby': 'proj-t' },
+        h('h2', { id: 'proj-t', class: 'titulo-secao' }, 'Backlog por projeto ', h('span', { class: 'muted' }, '(' + n + ')')),
+        h('ul', { class: 'grade' }, ps.map(p => h('li', null, cartaoProjeto(p))))));
   }
 
   // ---------------------------------------------------------------------
@@ -840,7 +936,7 @@
       : null;
     const exportar = botao('Exportar', '', () => abrirExportar());
     pagina('projetos', p.nome,
-      h('nav', { class: 'trilha', 'aria-label': 'Trilha' }, h('ol', null, h('li', null, h('a', { href: '#/' }, 'Projetos')), h('li', null, h('span', { 'aria-current': 'page' }, p.nome)))),
+      h('nav', { class: 'trilha', 'aria-label': 'Trilha' }, h('ol', null, h('li', null, h('a', { href: '#/' }, 'Visão geral')), h('li', null, h('span', { 'aria-current': 'page' }, p.nome)))),
       h('div', { class: 'cab' }, h('div', null, h('h1', null, p.nome), linhaApoio), exportar),
       faixasCopia(d), crit, lista, painelAba);
     if (aba === 'itens') montarItens(painelAba);

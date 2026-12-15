@@ -118,6 +118,8 @@ test('planilha: tabulação e retorno de carro protegidos; item de segurança se
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] },
     backlog: { projeto: { id: 'rudder-pm', nome: 'Rudder PM', criterios: [], caminho: 'docs/backlog.md' }, ve_seguranca: true, copia: copia(1), itens, passos: [] } } });
   await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
   await page.getByRole('button', { name: 'Exportar', exact: true }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByText('Itens de segurança saem só com o título neutro, a prioridade, o prazo e a situação.')).toBeVisible();
@@ -139,7 +141,7 @@ test('quem não é administrador: nenhuma adm_* em nenhuma rota de administraç�
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM'), projeto('aferi', 'Aferi')],
     alerta_autenticador: { recusas_7_dias: 5, membros_suspensos: 2 } } } });
   await entrarCompleto(page);
-  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
   // alerta de autenticador nunca para leitor, mesmo que a resposta traga
   await expect(page.getByText(/porque o autenticador mudou/)).toHaveCount(0);
   for (const r of ['#/admin/projetos', '#/admin/membros', '#/admin/acessos']) {
@@ -234,6 +236,10 @@ test('teclado: entrar, abrir item com Enter, janela prende o foco e devolve ao f
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('Código')).toBeFocused();
   await page.keyboard.type(CODIGO);
+  // a visão geral abre sempre (adendo v2, 3.6): o projeto se abre pelo cartão, com Enter
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).focus();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: /Item BL-2/ }).focus();
   await page.keyboard.press('Enter');
@@ -297,7 +303,7 @@ test('sessão renovada numa gravação: não repete sozinha e avisa para conferi
 test('sair: encerra no servidor e volta à entrada sem mensagem', async ({ page }) => {
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM'), projeto('aferi', 'Aferi')] } } });
   await entrarCompleto(page);
-  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
   await page.getByRole('button', { name: 'Sair' }).click();
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
   await expect(page.getByText('A sua sessão terminou')).toHaveCount(0);

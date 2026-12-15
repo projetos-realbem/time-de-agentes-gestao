@@ -9,7 +9,7 @@ const path = require('path');
 const PAGINA = 'https://projetos-realbem.github.io/time-de-agentes-gestao/';
 const SUPA = 'https://gcdrjkqexfbuenpkvovo.supabase.co';
 const DOCS = path.join(__dirname, '..', 'docs');
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png' };
 
 const b64u = o => Buffer.from(JSON.stringify(o)).toString('base64url');
 function jwt(sub, aal) {

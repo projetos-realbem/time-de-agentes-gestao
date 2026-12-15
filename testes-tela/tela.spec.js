@@ -72,10 +72,10 @@ test('entrada: senha errada, código errado e código certo levam aos projetos',
   await expect(page.getByText(/Código incorreto ou vencido/)).toBeVisible();
   await expect(page.getByLabel('Código')).toHaveValue('');
   await page.getByLabel('Código').fill(CODIGO);
-  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
   await expect(page.getByRole('link', { name: /Rudder PM/ })).toBeVisible();
   await expect(page.getByText('Cópia de').first()).toBeVisible();
-  await expect(page).toHaveTitle('Projetos · Time de agentes da Realbem');
+  await expect(page).toHaveTitle('Visão geral · Time de agentes da Realbem');
   // recarregar pede entrada de novo (sessão só na memória)
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
@@ -111,7 +111,7 @@ test('cadastro do autenticador: desfaz sobra, mostra QR e espera a ativação', 
   await expect(page.getByText('O acesso ainda não foi ativado. Confira com o administrador e clique de novo.')).toBeVisible();
   ativado = true;
   await page.getByRole('button', { name: 'Já fui ativado, entrar no painel' }).click();
-  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
 });
 
 test('acesso negado depois do código: tela de acesso não liberado', async ({ page }) => {
@@ -120,9 +120,11 @@ test('acesso negado depois do código: tela de acesso não liberado', async ({ p
   await expect(page.getByRole('heading', { name: /O seu acesso ao painel não está liberado/ })).toBeVisible();
 });
 
-test('backlog: um projeto só abre direto; filtros, contador, abas e detalhe sem id no endereço', async ({ page }) => {
+test('backlog: um projeto só abre a visão geral e o cartão leva ao backlog; filtros, contador, abas e detalhe sem id no endereço', async ({ page }) => {
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] }, backlog: backlogResp(), historico_item: { historico: [{ em: agoraIso(3), campo: 'situacao', anterior: 'aberto', novo: 'andamento', commit: '1234567890abcdef' }] } } });
   await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
   await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
   await expect(page).toHaveURL(/#\/projeto\/rudder-pm$/);
   // padrão: sem os concluídos
@@ -160,6 +162,8 @@ test('backlog: um projeto só abre direto; filtros, contador, abas e detalhe sem
 test('item de segurança: só título neutro, prioridade, prazo e situação', async ({ page }) => {
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] }, backlog: backlogResp() } });
   await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
   const linha = page.getByRole('button', { name: /Título neutro de segurança/ });
   await expect(linha.locator('.selo.seg')).toHaveText(/Segurança/);
   await linha.click();
@@ -173,6 +177,8 @@ test('exportação CSV: chamada nova registrada e proteção contra fórmula', a
     item('BL-10', { titulo: '\n=1+1', descricao: '   =2+2', origem: '\uFF1D3+3', referencia: '\uFF0B4', depende_de: '\uFF20x', prazo: '\uFF0D5', situacao_texto: ' \uFF1D6' })];
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] }, backlog: (a) => backlogResp({ itens: ITENS.concat(perigosos) }) } });
   await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
   await page.getByRole('button', { name: 'Exportar', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Exportar o backlog de Rudder PM' })).toBeVisible();
   await page.getByLabel(/Todos os 7 itens do projeto/).check();
@@ -273,7 +279,7 @@ test('sessão terminada: renovação falha e a janela pede nova entrada', async 
   await page.keyboard.press('Escape');
   await expect(j1).toBeVisible();
   await j1.getByRole('button', { name: 'Entrar de novo' }).click();
-  await expect(page.getByText('A sua sessão terminou. Entre de novo para continuar.')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'A sua sessão terminou' })).toContainText('Entre de novo para continuar. Por segurança, o painel não guarda a sessão neste navegador.');
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
 });
 
@@ -282,6 +288,8 @@ test('celular 360 px, tema escuro: backlog sem rolagem lateral', async ({ page }
   await page.emulateMedia({ colorScheme: 'dark' });
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] }, backlog: backlogResp() } });
   await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
   await expect(page.getByRole('button', { name: /Filtros \(0 ativos\)/ })).toBeVisible();
   await expect(page.getByLabel('Grupo')).toBeHidden();
   const larg = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -392,6 +400,167 @@ test('faixa do administrador some quando todos os números são zero', async ({ 
   await abrir(page, { rpc: { meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM')],
     alerta_autenticador: { recusas_7_dias: 0, ultima_recusa_em: null, membros_suspensos: 0, ativacoes_7_dias: 0, resets_autenticador_7_dias: 0 } } } });
   await entrarCompleto(page);
-  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
   await expect(page.getByText(/últimos 7 dias|membro suspenso/)).toHaveCount(0);
+});
+
+// ── Adendo v2: marca, entrada nova e visão geral ──
+const num = (abertos, p1, andamento, concl) => ({ abertos, prioridade_1: p1, andamento, concluidos_30_dias: concl });
+const semCopiaProj = (id, nome) => projeto(id, nome, { numeros: null, copia: { ultima_tentativa: null, ultima_copia: null, dias_desde_ultima_copia: null, alertas: ['sem_copia'] } });
+const cartaoNum = (page, rotulo) => page.locator('dl.fileira > div.num').filter({ has: page.getByText(rotulo, { exact: true }) });
+
+test('visão geral com segurança: seis números somados, nota de segurança e cartões por projeto', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [
+    projeto('rudder-pm', 'Rudder PM', { ve_seguranca: true, numeros: num(12, 3, 4, 5), copia: copia(0) }),
+    projeto('aferi', 'Aferi', { numeros: num(1030, 0, 2, 0), copia: copia(13) }),
+    semCopiaProj('novo', 'Projeto novo')] } } });
+  await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.getByText('Backlog dos 3 projetos que você acompanha.')).toBeVisible();
+  await expect(cartaoNum(page, 'Projetos').locator('.valor')).toHaveText('3');
+  await expect(cartaoNum(page, 'Projetos').locator('.compl')).toContainText('1 com alerta na cópia');
+  await expect(cartaoNum(page, 'Itens em aberto').locator('.valor')).toHaveText('1.042');
+  await expect(cartaoNum(page, 'Itens em aberto').locator('.compl')).toHaveText('Em 2 de 3 projetos; 1 ainda sem cópia');
+  await expect(cartaoNum(page, 'Prioridade 1').locator('.valor')).toHaveText('3');
+  await expect(cartaoNum(page, 'Em andamento').locator('.valor')).toHaveText('6');
+  await expect(cartaoNum(page, 'Concluídos em 30 dias').locator('.valor')).toHaveText('5');
+  await expect(cartaoNum(page, 'Concluídos em 30 dias').locator('.compl')).toHaveText(/^Desde \d{2}\/\d{2}\/\d{4}$/);
+  await expect(cartaoNum(page, 'Última cópia').locator('.valor')).toHaveText(/^hoje, \d{2}:\d{2}$/);
+  await expect(cartaoNum(page, 'Última cópia').locator('.compl')).toHaveText('1 projeto ainda sem cópia');
+  await expect(page.getByText('Os números incluem os itens de segurança dos projetos em que você os vê.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Backlog por projeto (3)' })).toBeVisible();
+  const rudder = page.getByRole('link', { name: /Rudder PM/ });
+  await expect(rudder.locator('dl.num-proj dd')).toHaveText(['12', '3', '4', '5']);
+  await expect(rudder.getByText('Prioridade 1')).toHaveCount(1); // nome para leitor de tela
+  await expect(rudder).toContainText('Você vê itens de segurança');
+  await expect(page.getByRole('link', { name: /Projeto novo/ })).toContainText('Os números aparecem quando chegar a primeira cópia.');
+  await expect(page.getByRole('link', { name: /Projeto novo/ })).toContainText('Ainda sem cópia');
+  // números com algarismos de largura fixa
+  expect(await cartaoNum(page, 'Projetos').locator('.valor').evaluate(e => getComputedStyle(e).fontVariantNumeric)).toBe('tabular-nums');
+  expect(await rudder.locator('dl.num-proj dd').first().evaluate(e => getComputedStyle(e).fontVariantNumeric)).toBe('tabular-nums');
+  // a visão geral não chama backlog(): só meus_projetos()
+  expect(est.chamadas.map(c => c.nome)).toEqual(['meus_projetos']);
+  // sem abas na fase 1
+  await expect(page.getByRole('tablist')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Visão geral' })).toHaveAttribute('aria-current', 'page');
+});
+
+test('visão geral sem segurança, um projeto: sem nota, zeros como 0 e o cartão leva ao backlog', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM', { numeros: num(0, 0, 0, 0), copia: copia(1) })] }, backlog: backlogResp() } });
+  await entrarCompleto(page);
+  await expect(page.getByText('Backlog do projeto que você acompanha.')).toBeVisible();
+  await expect(page.getByText(/itens de segurança dos projetos/)).toHaveCount(0);
+  await expect(cartaoNum(page, 'Itens em aberto').locator('.valor')).toHaveText('0');
+  await expect(cartaoNum(page, 'Itens em aberto').locator('.compl')).toHaveText('Aberto, em andamento ou aguardando');
+  await expect(cartaoNum(page, 'Projetos').locator('.compl')).toContainText('Cópias sem alerta');
+  await expect(cartaoNum(page, 'Última cópia').locator('.valor')).toHaveText(/^ontem, \d{2}:\d{2}$/);
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
+  await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Trilha' }).getByRole('link', { name: 'Visão geral' })).toBeVisible();
+});
+
+test('visão geral: todos sem cópia ou contrato sem numeros mostram traço nos cartões 2 a 5', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [semCopiaProj('a', 'Projeto A'), projeto('b', 'Projeto B')] } } });
+  await entrarCompleto(page);
+  for (const r of ['Itens em aberto', 'Prioridade 1', 'Em andamento', 'Concluídos em 30 dias']) {
+    await expect(cartaoNum(page, r).locator('.valor')).toHaveText('—sem informação');
+    await expect(cartaoNum(page, r).locator('.compl')).toHaveText('Aparece quando chegar a primeira cópia');
+  }
+  await expect(cartaoNum(page, 'Projetos').locator('.valor')).toHaveText('2');
+  await expect(cartaoNum(page, 'Última cópia').locator('.valor')).not.toHaveText('—sem informação');
+});
+
+test('visão geral vazia: leitor e administrador, sem a fileira de números', async ({ page, browser }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [] } } });
+  await entrarCompleto(page);
+  await expect(page.getByText('Você ainda não tem nenhum projeto liberado. Peça a um administrador do painel para ligar você a um projeto.')).toBeVisible();
+  await expect(page.locator('dl.fileira')).toHaveCount(0);
+});
+
+test('visão geral vazia do administrador: botão para cadastrar o primeiro projeto', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: true, projetos: [] } } });
+  await entrarCompleto(page);
+  await expect(page.getByText('Nenhum projeto cadastrado ainda.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Cadastrar o primeiro projeto' })).toHaveAttribute('href', '#/admin/projetos');
+  await expect(page.locator('dl.fileira')).toHaveCount(0);
+});
+
+test('visão geral com erro: mensagem e "Tentar de novo"', async ({ page }) => {
+  let n = 0;
+  await abrir(page, { rpc: {
+    meus_projetos: () => (++n === 2 ? { __status: 503, body: { message: 'indisponível' } } : { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM', { numeros: num(2, 1, 1, 0) })] }),
+    backlog: backlogResp() } });
+  await entrarCompleto(page);
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
+  await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Principal' }).getByRole('link', { name: 'Visão geral' }).click();
+  await expect(page.getByRole('alert')).toHaveText(/Não foi possível carregar a visão geral: o serviço está instável agora/);
+  await page.getByRole('button', { name: 'Tentar de novo' }).click();
+  await expect(cartaoNum(page, 'Itens em aberto').locator('.valor')).toHaveText('2');
+});
+
+test('rotas reservadas da fase 2 levam à visão geral', async ({ page }) => {
+  await abrir(page, { hash: '#/fluxo', rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] } } });
+  await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.evaluate(() => { location.hash = '#/registro'; });
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+});
+
+for (const tema of ['light', 'dark']) {
+  test('logo da Realbem no tema ' + (tema === 'light' ? 'claro' : 'escuro') + ': entrada e barra do topo, contraste da cor principal', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: tema });
+    await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM', { numeros: num(1, 1, 0, 0) })] } } });
+    const arquivo = tema === 'light' ? 'realbem-claro.png' : 'realbem-escuro.png';
+    const conferir = async logo => {
+      await expect(logo).toBeVisible();
+      await expect(logo).toHaveAttribute('width', /\d+/);
+      await expect(logo).toHaveAttribute('height', /\d+/);
+      expect(await logo.evaluate(i => [i.currentSrc.split('/').pop(), i.naturalWidth, i.complete])).toEqual([arquivo, 480, true]);
+    };
+    await expect(page.getByRole('heading', { name: 'Time de agentes', level: 1 })).toBeVisible();
+    await conferir(page.locator('.cab-marca').getByRole('img', { name: 'Realbem', exact: true }));
+    await entrarCompleto(page);
+    await conferir(page.locator('header.top').getByRole('img', { name: 'Realbem', exact: true }));
+    // cor principal: #121264 no claro; variação clara no escuro; AA (4,5:1) sobre o fundo e o fundo da página
+    const r = await page.evaluate(() => {
+      const css = getComputedStyle(document.documentElement);
+      const hex = v => v.trim().replace('#', '');
+      const lum = hx => { const c = [0, 2, 4].map(i => parseInt(hx.slice(i, i + 2), 16) / 255).map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+      const cr = (a, b) => { const x = lum(hex(a)), y = lum(hex(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const v = n => css.getPropertyValue(n);
+      return { primary: v('--primary').trim(), bg: cr(v('--primary'), v('--bg')), page: cr(v('--primary'), v('--bg-page')), surface: cr(v('--primary'), v('--surface')), botao: cr(v('--primary'), v('--on-primary')) };
+    });
+    expect(r.primary.toUpperCase()).toBe(tema === 'light' ? '#121264' : '#A5A5F5');
+    for (const k of ['bg', 'page', 'surface', 'botao']) expect(r[k]).toBeGreaterThanOrEqual(4.5);
+  });
+}
+
+test('celular 360 px: entrada e visão geral sem rolagem lateral, fileira em 2 colunas', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [
+    projeto('um-projeto-com-identificador-bem-comprido', 'Um projeto com um nome realmente muito comprido para caber', { numeros: num(1234, 567, 89, 1000) }),
+    semCopiaProj('novo', 'Projeto novo')] } } });
+  const semRolagem = async () => { const l = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]); expect(l[0]).toBeLessThanOrEqual(l[1]); };
+  await semRolagem();
+  await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await semRolagem();
+  const cols = await page.locator('dl.fileira').evaluate(e => getComputedStyle(e).gridTemplateColumns.split(' ').length);
+  expect(cols).toBe(2);
+});
+
+test('entrada nova: erro do servidor acima do botão, sem campo em vermelho', async ({ page }) => {
+  await abrir(page, {});
+  await expect(page).toHaveTitle('Entrar · Time de agentes da Realbem');
+  await expect(page.getByText('Use o e-mail e a senha do seu login. Em seguida, vamos pedir o código do autenticador.')).toBeVisible();
+  await entrarComSenha(page, 'senha-errada');
+  const caixa = page.locator('.msg-caixa');
+  await expect(caixa).toHaveText('E-mail ou senha incorretos.');
+  const ordem = await page.evaluate(() => { const c = document.querySelector('.msg-caixa'), b = [...document.querySelectorAll('button')].find(x => x.textContent === 'Entrar'); return !!(c.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING); });
+  expect(ordem).toBe(true);
+  await expect(page.locator('[aria-invalid="true"]')).toHaveCount(0);
+  await expect(page.getByLabel('Senha', { exact: true })).toBeFocused();
 });
