@@ -1,0 +1,11 @@
+{
+  "name": "time-de-agentes-gestao-testes-tela",
+  "private": true,
+  "description": "Testes de tela da página de gestão (docs/), com o Supabase simulado por page.route. Nada vai à rede.",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}

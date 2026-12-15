@@ -1,0 +1,129 @@
+// Simulador do GitHub Pages e do Supabase para os testes de tela.
+// - A página é servida do disco (../docs) no endereço real, para a política de conteúdo (CSP) valer como na publicação.
+// - O Supabase (auth e rpc no schema time_agentes_api) é respondido aqui, com estado em memória.
+// - Qualquer outro endereço é recusado: nada sai para a rede.
+// Dados fictícios: e-mails em example.com, ids inventados.
+const fs = require('fs');
+const path = require('path');
+
+const PAGINA = 'https://projetos-realbem.github.io/time-de-agentes-gestao/';
+const SUPA = 'https://gcdrjkqexfbuenpkvovo.supabase.co';
+const DOCS = path.join(__dirname, '..', 'docs');
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
+
+const b64u = o => Buffer.from(JSON.stringify(o)).toString('base64url');
+function jwt(sub, aal) {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  return b64u({ alg: 'HS256', typ: 'JWT' }) + '.' + b64u({ sub, aal, exp, role: 'authenticated', session_id: '00000000-0000-4000-8000-0000000000aa', aud: 'authenticated' }) + '.assinatura-de-teste';
+}
+
+const USER_ID = '00000000-0000-4000-8000-000000000001';
+const EMAIL = 'pessoa@example.com';
+const SENHA = 'senha-de-teste';
+const CODIGO = '123456';
+
+const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
+
+// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha }
+async function montar(page, cenario) {
+  const est = {
+    fatores: (cenario.fatores || []).map(f => Object.assign({ factor_type: 'totp', created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, f)),
+    chamadas: [], apagados: [], logout: 0, aal: 'aal1', enrolls: []
+  };
+  const user = () => ({ id: USER_ID, aud: 'authenticated', role: 'authenticated', email: EMAIL, app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z', factors: est.fatores });
+  const sessao = () => ({ access_token: jwt(USER_ID, est.aal), token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, refresh_token: 'renova-' + est.aal, user: user() });
+  const json = (route, status, body) => route.fulfill({ status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*', 'x-supabase-api-version': '2024-01-01' }, body: body === undefined ? '' : JSON.stringify(body) });
+  const erroAuth = (route, status, code, msg) => json(route, status, { code, error_code: code, msg: msg || code, message: msg || code });
+
+  page.on('pageerror', e => { est.errosPagina = (est.errosPagina || []).concat(e.message); });
+
+  // tudo o que não for simulado é recusado
+  await page.route('**/*', route => route.abort());
+
+  await page.route(PAGINA + '**', route => {
+    const u = new URL(route.request().url());
+    let rel = decodeURIComponent(u.pathname.replace('/time-de-agentes-gestao/', '')) || 'index.html';
+    if (rel.endsWith('/')) rel += 'index.html';
+    const arq = path.join(DOCS, rel);
+    if (!arq.startsWith(DOCS) || !fs.existsSync(arq)) return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: TIPOS[path.extname(arq)] || 'application/octet-stream', body: fs.readFileSync(arq) });
+  });
+
+  await page.route(SUPA + '/**', async route => {
+    const req = route.request();
+    const u = new URL(req.url());
+    const m = req.method();
+    if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+    let corpo = {};
+    try { corpo = req.postDataJSON() || {}; } catch (e) { corpo = {}; }
+    const p = u.pathname;
+
+    if (p === '/auth/v1/token' && u.searchParams.get('grant_type') === 'password') {
+      if (corpo.email !== EMAIL || corpo.password !== SENHA) return erroAuth(route, 400, 'invalid_credentials', 'Invalid login credentials');
+      est.aal = 'aal1';
+      return json(route, 200, sessao());
+    }
+    if (p === '/auth/v1/token' && u.searchParams.get('grant_type') === 'refresh_token') {
+      if (cenario.refreshFalha) return erroAuth(route, 400, 'refresh_token_not_found', 'Invalid Refresh Token');
+      return json(route, 200, sessao());
+    }
+    if (p === '/auth/v1/user' && m === 'GET') return json(route, 200, user());
+    if (p === '/auth/v1/logout') { est.logout++; return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
+    if (p === '/auth/v1/factors' && m === 'POST') {
+      const id = '00000000-0000-4000-8000-0000000000f' + (est.enrolls.length + 1);
+      est.enrolls.push(corpo);
+      est.fatores.push({ id, factor_type: 'totp', status: 'unverified', friendly_name: corpo.friendly_name, created_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+      return json(route, 200, { id, type: 'totp', friendly_name: corpo.friendly_name, totp: { qr_code: QR, secret: 'ABCDEFGHIJKLMNOP', uri: 'otpauth://totp/Teste:pessoa?secret=ABCDEFGHIJKLMNOP' } });
+    }
+    let mm;
+    if ((mm = /^\/auth\/v1\/factors\/([^/]+)$/.exec(p)) && m === 'DELETE') {
+      est.apagados.push(mm[1]);
+      est.fatores = est.fatores.filter(f => f.id !== mm[1]);
+      return json(route, 200, { id: mm[1] });
+    }
+    if ((mm = /^\/auth\/v1\/factors\/([^/]+)\/challenge$/.exec(p))) {
+      return json(route, 200, { id: '00000000-0000-4000-8000-0000000000c1', type: 'totp', expires_at: Math.floor(Date.now() / 1000) + 300 });
+    }
+    if ((mm = /^\/auth\/v1\/factors\/([^/]+)\/verify$/.exec(p))) {
+      if (corpo.code !== CODIGO) return erroAuth(route, 422, 'mfa_verification_failed', 'Invalid TOTP code entered');
+      const f = est.fatores.find(x => x.id === mm[1]);
+      if (f) f.status = 'verified';
+      est.aal = 'aal2';
+      return json(route, 200, sessao());
+    }
+    if ((mm = /^\/rest\/v1\/rpc\/([a-z_]+)$/.exec(p))) {
+      const nome = mm[1];
+      est.chamadas.push({ nome, args: corpo, perfil: req.headers()['content-profile'] });
+      const h = cenario.rpc && cenario.rpc[nome];
+      if (!h) return json(route, 404, { code: 'PGRST202', message: 'nao simulado' });
+      const r = typeof h === 'function' ? h(corpo, est) : h;
+      if (r && r.__status) return json(route, r.__status, r.body);
+      return json(route, 200, r);
+    }
+    return json(route, 404, { message: 'nao simulado: ' + m + ' ' + p });
+  });
+
+  // violações da política de conteúdo, para conferir no fim de cada teste
+  await page.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
+  });
+  return est;
+}
+
+async function entrarComSenha(page, senha) {
+  await page.getByLabel('E-mail').fill(EMAIL);
+  await page.getByLabel('Senha', { exact: true }).fill(senha || SENHA);
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click();
+}
+
+// armazenamento do navegador criado pela página (deve ficar vazio)
+async function armazenamento(page) {
+  return page.evaluate(async () => ({
+    local: Object.keys(localStorage), sessao: Object.keys(sessionStorage),
+    idb: indexedDB.databases ? (await indexedDB.databases()).map(d => d.name) : [],
+    cookies: document.cookie
+  }));
+}
+
+module.exports = { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
