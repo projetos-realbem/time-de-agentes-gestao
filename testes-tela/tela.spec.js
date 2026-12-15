@@ -99,6 +99,7 @@ test('cadastro do autenticador: desfaz sobra, mostra QR e espera a ativação', 
   expect(est.apagados).toEqual(['00000000-0000-4000-8000-0000000000d9']);
   await expect(page.getByText('ABCD EFGH IJKL MNOP')).toBeVisible();
   const nome = est.enrolls[0].friendly_name;
+  expect(est.enrolls[0].issuer).toBe('Time de agentes Realbem');
   expect(nome).toMatch(/^Painel \d{2}\/\d{2} \d{2}:\d{2}$/);
   expect(nome).not.toContain('@');
   // sem prazo de 15 minutos (decisão de 15/12/2026)
