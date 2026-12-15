@@ -703,12 +703,18 @@
     const a = S.admin && S.meus && S.meus.alerta_autenticador;
     if (!a) return null;
     const n = Number(a.membros_suspensos) || 0, r = Number(a.recusas_7_dias) || 0;
-    if (!n && !r) return null;
+    const at = Number(a.ativacoes_7_dias) || 0, rs = Number(a.resets_autenticador_7_dias) || 0;
+    if (!n && !r && !at && !rs) return null;
     let t = '';
     if (n) t += n + (n === 1 ? ' membro suspenso' : ' membros suspensos') + ' porque o autenticador mudou. ';
     if (r) t += r + (r === 1 ? ' recusa' : ' recusas') + ' por autenticador diferente nos últimos 7 dias' + (a.ultima_recusa_em ? ', a última em ' + fDH(a.ultima_recusa_em) : '') + '. ';
-    t += 'Se não foi a própria pessoa que trocou de celular, trate como tentativa de acesso indevido.';
-    return faixa('atencao', '⚠', t, h('a', { href: '#/admin/membros' }, 'Ver os membros'));
+    if (n || r) t += 'Se não foi a própria pessoa que trocou de celular, trate como tentativa de acesso indevido. ';
+    const mov = [];
+    if (at) mov.push(at + (at === 1 ? ' ativação de membro' : ' ativações de membro'));
+    if (rs) mov.push(rs + (rs === 1 ? ' autenticador apagado' : ' autenticadores apagados'));
+    if (mov.length) t += 'Nos últimos 7 dias: ' + mov.join(' e ') + '. Se não reconhecer alguma, confira o registro de acessos.';
+    const acao = (n || r) ? h('a', { href: '#/admin/membros' }, 'Ver os membros') : h('a', { href: '#/admin/acessos' }, 'Ver o registro de acessos');
+    return faixa((n || r) ? 'atencao' : 'info', (n || r) ? '⚠' : 'ℹ', t.trim(), acao);
   }
 
   // ---------------------------------------------------------------------
@@ -1078,7 +1084,7 @@
           if (e === ERRO_SESSAO) return;
           area.replaceChildren(erroCarga('o diário', e, carregar)); return;
         }
-        if (tok !== S.navTok && S.proj !== id) return;
+        if (tok !== S.navTok) return;
         if (negado(r)) return tratarNegado('projeto');
         S.sinc = (r && r.sincronizacoes) || [];
       }
@@ -1111,7 +1117,8 @@
   const CSV_CAB = ['Id', 'Grupo', 'Título', 'Situação', 'Situação no arquivo', 'Prioridade', 'Motivo da prioridade', 'Prazo', 'Depende de', 'Origem', 'Descrição', 'Concluído em', 'Referência', 'Item de segurança', 'Sumiu do arquivo'];
   function campoCsv(v) {
     let s = v === null || v === undefined ? '' : String(v);
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // proteção contra fórmula
+    // proteção contra fórmula: = + - @ (também de largura total e depois de espaços), tabulação e quebras de linha
+    if (/^[\t\r\n]|^[ \u00A0\u3000]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/.test(s)) s = "'" + s;
     return '"' + s.replace(/"/g, '""') + '"';
   }
   function montarCsv(itens) {
@@ -1204,7 +1211,7 @@
     else admAcessos(painelAba);
   }
 
-  function respostaAdm(r, acao, contexto) {
+  function respostaAdm(r, acao, contexto, membro) {
     // devolve null se deu certo; senão, o texto da mensagem
     if (r && r.ok === true) return null;
     if (r && r.ok === false) return 'Nada mudou: o cadastro não foi encontrado. Recarregue a lista.';
@@ -1217,11 +1224,17 @@
       case 'nao_permitido': return contexto === 'resetar'
         ? 'Você não pode apagar o seu próprio autenticador. Peça a outro administrador do painel.'
         : 'Você não pode ativar nem desativar o seu próprio acesso. Peça a outro administrador do painel.';
-      case 'nao_e_membro': return 'Esta pessoa ainda não é membro. Inclua o e-mail antes de ativar.';
-      case 'precisa_de_exatamente_um_autenticador': return 'A pessoa ainda não terminou o cadastro do autenticador, ou tem mais de um. Peça para ela entrar no painel e cadastrar agora. Se ela tiver mais de um, use "Apagar autenticador" e peça para ela cadastrar de novo.';
+      case 'nao_e_membro': return contexto === 'resetar'
+        ? 'Esta pessoa não está mais na lista de membros. Recarregue a lista.'
+        : 'Esta pessoa ainda não é membro. Inclua o e-mail antes de ativar.';
+      case 'membro_nunca_ativado': return 'Esta pessoa ainda não foi ativada nenhuma vez, por isso o autenticador dela não pode ser apagado por aqui. Peça para ela entrar e cadastrar o autenticador com você ao lado; se ela tiver um autenticador a mais, um administrador do projeto no Supabase precisa apagá-lo.';
+      case 'precisa_de_exatamente_um_autenticador': return membro && membro.ativado_em
+        ? 'A pessoa ainda não terminou o cadastro do autenticador, ou tem mais de um. Peça para ela entrar no painel e cadastrar agora. Se ela tiver mais de um, use "Apagar autenticador" e peça para ela cadastrar de novo.'
+        : 'A pessoa ainda não terminou o cadastro do autenticador, ou tem mais de um. Peça para ela entrar no painel e cadastrar agora. Se ela tiver mais de um, um administrador do projeto no Supabase precisa apagar os autenticadores dela antes.';
+      case 'pessoa_nao_entrou_no_painel': return 'A pessoa precisa entrar na página e ver "ainda não ativado" antes de você ativar. Peça para ela entrar de novo e ative em até 30 minutos.';
       case 'autenticador_cadastrado_ha_mais_de_15_minutos': return 'O autenticador ' + (r.autenticador || '') + ' foi cadastrado às ' + fHora(r.cadastrado_em) + ' e o servidor pediu um cadastro mais recente. Use "Apagar autenticador", peça para a pessoa cadastrar de novo e ative em seguida.';
       default:
-        if (contexto === 'resetar' && e) return 'O servidor recusou apagar o autenticador desta pessoa. Isso acontece quando ela ainda não foi ativada nenhuma vez: nesse caso, peça para ela entrar e cadastrar o autenticador com você ao lado.';
+        if (contexto === 'resetar' && e) return 'O servidor recusou apagar o autenticador desta pessoa. Recarregue a lista e tente de novo; se continuar, avise um administrador do painel.';
         return msgGravar(acao, null);
     }
   }
@@ -1406,18 +1419,19 @@
       h('div', { class: 'acoes' }, acoes));
   }
 
-  function caixaAdmin(marcado, aoMudar) {
+  function caixaAdmin(marcado, travada) {
     const id = novoId('adm');
-    const cb = h('input', { type: 'checkbox', id, checked: marcado });
+    const cb = h('input', { type: 'checkbox', id, checked: marcado, disabled: !!travada, 'aria-describedby': travada ? id + '-t' : null });
     const conf = h('input', { type: 'checkbox', id: id + '-c' });
     const blocoConf = h('div', { class: 'faixa atencao', hidden: true },
       h('div', null, h('p', null, 'Administrador do painel vê todos os itens de segurança de todos os projetos. Confirma?'),
         h('label', { class: 'marcar', for: id + '-c' }, conf, 'Confirmo')));
     const inicial = marcado;
-    cb.addEventListener('change', () => { blocoConf.hidden = !(cb.checked && !inicial); if (aoMudar) aoMudar(); });
+    cb.addEventListener('change', () => { blocoConf.hidden = !(cb.checked && !inicial); });
     const el = h('fieldset', null, h('legend', null, 'Papéis'),
       h('label', { class: 'marcar', for: id }, cb, h('span', null, h('strong', null, 'Administrador do painel'), h('br'),
         h('span', { class: 'small muted' }, 'Vê todos os projetos, inclusive os itens de segurança, e cuida do cadastro.'))),
+      travada ? h('p', { class: 'small muted', id: id + '-t' }, 'Você não pode tirar o seu próprio papel de administrador. Peça a outro administrador do painel.') : null,
       blocoConf);
     // "Gestor da ferramenta" fica escondido até a fase 2 (decisão de 15/12/2026)
     el.marcado = () => cb.checked;
@@ -1441,6 +1455,16 @@
       const email = cEmail.input.value.trim();
       cEmail.erro(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '' : 'Informe um e-mail válido.');
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { cEmail.input.focus(); return; }
+      // quem já é membro não passa por aqui: incluir de novo substituiria os papéis
+      const existente = (S.membros || []).find(x => x.email && x.email.toLowerCase() === email.toLowerCase());
+      if (existente) {
+        j.close();
+        setTimeout(() => {
+          formMembro(existente, recarregar);
+          avisar('Este e-mail já é membro do painel. Altere os papéis e os projetos aqui.');
+        }, 0);
+        return;
+      }
       if (!papeis.confirmado()) { msg.textContent = 'Marque "Confirmo" para incluir um administrador do painel.'; papeis.focoConf(); return; }
       await ocupado(ok, 'Incluindo...', async () => {
         let r;
@@ -1471,7 +1495,7 @@
   function conteudoProjetosMembro(j, m, marcarMudanca, comPapeis) {
     const corpo = j.trocar(comPapeis ? 'Papéis e projetos de ' + m.email : 'Projetos de ' + m.email);
     if (comPapeis) {
-      const papeis = caixaAdmin(!!m.admin_painel);
+      const papeis = caixaAdmin(!!m.admin_painel, !!(S.user && m.user_id === S.user.id && m.admin_painel));
       const msgP = h('div', { class: 'msg-erro', role: 'alert' });
       const salvarP = h('button', { type: 'submit', class: 'btn' }, 'Salvar papéis');
       const formP = h('form', { novalidate: true }, papeis, msgP, salvarP);
@@ -1569,7 +1593,7 @@
     }));
     j.trocar('Apagar o autenticador de ' + m.email + '?',
       h('p', null, 'Use quando a pessoa perdeu ou trocou o celular. O autenticador atual deixa de valer e o acesso ao painel fica suspenso.'),
-      faixa('atencao', '⚠', 'Todas as sessões abertas deste login são encerradas, também no Lab Dame e no My Notes: a pessoa vai precisar entrar de novo nesses sites.'),
+      faixa('atencao', '⚠', 'As sessões abertas deste login são encerradas: no painel, na hora; no Lab Dame e no My Notes, o acesso já aberto pode continuar até o token vencer (cerca de 1 hora).'),
       h('p', null, 'Para voltar, a pessoa entra com a senha, cadastra um autenticador novo com você ao lado e você clica em "Ativar agora".'),
       msg, h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => j.close())));
     ok.focus();
@@ -1588,7 +1612,7 @@
         if (e === ERRO_SESSAO) return; msg.textContent = msgGravar('ativar o membro', e); return;
       }
       if (negado(r)) { j.close(); return tratarNegado('admin'); }
-      const t = respostaAdm(r, 'ativar o membro');
+      const t = respostaAdm(r, 'ativar o membro', 'ativar', m);
       if (t) { msg.textContent = t; return; }
       mudou = true;
       passo2(r);

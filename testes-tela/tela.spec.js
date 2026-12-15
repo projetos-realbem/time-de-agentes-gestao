@@ -164,12 +164,13 @@ test('item de segurança: só título neutro, prioridade, prazo e situação', a
 });
 
 test('exportação CSV: chamada nova registrada e proteção contra fórmula', async ({ page }) => {
-  const perigosos = [item('BL-9', { titulo: '=HYPERLINK("http://example.com","x")', descricao: '+SOMA(1;2)', origem: '@cmd', referencia: '-1', depende_de: 'com "aspas"' })];
+  const perigosos = [item('BL-9', { titulo: '=HYPERLINK("http://example.com","x")', descricao: '+SOMA(1;2)', origem: '@cmd', referencia: '-1', depende_de: 'com "aspas"' }),
+    item('BL-10', { titulo: '\n=1+1', descricao: '   =2+2', origem: '\uFF1D3+3', referencia: '\uFF0B4', depende_de: '\uFF20x', prazo: '\uFF0D5', situacao_texto: ' \uFF1D6' })];
   await abrir(page, { rpc: { meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM')] }, backlog: (a) => backlogResp({ itens: ITENS.concat(perigosos) }) } });
   await entrarCompleto(page);
   await page.getByRole('button', { name: 'Exportar', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Exportar o backlog de Rudder PM' })).toBeVisible();
-  await page.getByLabel(/Todos os 6 itens do projeto/).check();
+  await page.getByLabel(/Todos os 7 itens do projeto/).check();
   const [baixa] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Baixar a planilha' }).click()]);
   expect(baixa.suggestedFilename()).toMatch(/^backlog-rudder-pm-\d{4}-\d{2}-\d{2}\.csv$/);
   const txt = fs.readFileSync(await baixa.path(), 'utf8');
@@ -182,6 +183,8 @@ test('exportação CSV: chamada nova registrada e proteção contra fórmula', a
   expect(txt).toContain('"\'-1"');
   expect(txt).toContain('"com ""aspas"""');
   expect(txt).not.toContain('NAO-DEVE-APARECER');
+  // B1: quebra de linha, espaços antes do sinal e sinais de largura total
+  for (const v of ['\n=1+1', '   =2+2', '\uFF1D3+3', '\uFF0B4', '\uFF20x', '\uFF0D5', ' \uFF1D6']) expect(txt).toContain('"\'' + v + '"');
   const exp = est.chamadas.filter(c => c.nome === 'backlog');
   expect(exp.length).toBe(2);
   expect(exp[1].args).toEqual({ p_projeto: 'rudder-pm', p_exportacao: true });
@@ -207,13 +210,14 @@ test('administração: alerta de autenticador, ativar e apagar autenticador', as
     { user_id: NOVO, email: 'novo@example.com', admin_painel: false, ve_atividade: false, ativo: false, ativado_em: null, suspenso_em: null, motivo_suspensao: null, projetos: [] },
   ];
   await abrir(page, { rpc: {
-    meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM'), projeto('aferi', 'Aferi')], alerta_autenticador: { recusas_7_dias: 2, ultima_recusa_em: agoraIso(1), membros_suspensos: 1 } },
+    meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM'), projeto('aferi', 'Aferi')], alerta_autenticador: { recusas_7_dias: 2, ultima_recusa_em: agoraIso(1), membros_suspensos: 1, ativacoes_7_dias: 3, resets_autenticador_7_dias: 1 } },
     adm_membros: { membros },
     adm_membro_ativar: { ok: true, autenticador: 'Painel 15/12 14:32', cadastrado_em: agoraIso(0) },
     adm_membro_resetar_autenticador: { ok: true, autenticadores_apagados: 1, sessoes_encerradas: 2 },
   } });
   await entrarCompleto(page);
   await expect(page.getByText(/1 membro suspenso porque o autenticador mudou\. 2 recusas por autenticador diferente/)).toBeVisible();
+  await expect(page.getByText(/Nos últimos 7 dias: 3 ativações de membro e 1 autenticador apagado\./)).toBeVisible();
   await page.getByRole('link', { name: 'Ver os membros' }).click();
   await expect(page.getByRole('tab', { name: 'Membros (1 aguardando)' })).toBeVisible();
   // a própria pessoa: sem ativar, desativar nem apagar
@@ -237,7 +241,7 @@ test('administração: alerta de autenticador, ativar e apagar autenticador', as
   // celular perdido
   await page.getByRole('article', { name: 'leitora@example.com' }).getByRole('button', { name: 'Apagar o autenticador de leitora@example.com' }).click();
   const conf = page.getByRole('dialog', { name: 'Apagar o autenticador de leitora@example.com?' });
-  await expect(conf.getByText(/também no Lab Dame e no My Notes/)).toBeVisible();
+  await expect(conf.getByText(/no Lab Dame e no My Notes, o acesso já aberto pode continuar até o token vencer \(cerca de 1 hora\)/)).toBeVisible();
   await conf.getByRole('button', { name: 'Apagar o autenticador' }).click();
   await expect(page.getByText(/Autenticador de leitora@example.com apagado/)).toBeVisible();
   expect(est.chamadas.find(c => c.nome === 'adm_membro_resetar_autenticador').args).toEqual({ p_user: OUTRO });
@@ -291,4 +295,98 @@ test('dentro de moldura de outro site a página não aparece', async ({ page }) 
   await expect(quadro.locator('#app')).toBeHidden();
   await page.waitForTimeout(300);
   await expect(quadro.getByRole('heading', { name: 'Entrar' })).toHaveCount(0);
+});
+
+test('administração: membro já existente, ativação recusada, próprio papel travado', async ({ page }) => {
+  let ativar = { erro: 'precisa_de_exatamente_um_autenticador' };
+  const membros = [
+    { user_id: USER_ID, email: 'pessoa@example.com', admin_painel: true, ve_atividade: false, ativo: true, ativado_em: agoraIso(10), suspenso_em: null, motivo_suspensao: null, projetos: [] },
+    { user_id: OUTRO, email: 'leitora@example.com', admin_painel: false, ve_atividade: true, ativo: false, ativado_em: agoraIso(5), suspenso_em: agoraIso(1), motivo_suspensao: 'manual', projetos: [] },
+    { user_id: NOVO, email: 'novo@example.com', admin_painel: false, ve_atividade: false, ativo: false, ativado_em: null, suspenso_em: null, motivo_suspensao: null, projetos: [] },
+  ];
+  await abrir(page, { hash: '#/admin/membros', rpc: {
+    meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM')] },
+    adm_membros: { membros }, adm_membro_incluir: { ok: true, user_id: OUTRO },
+    adm_membro_ativar: () => ativar, adm_membro_resetar_autenticador: { erro: 'nao_e_membro' },
+  } });
+  await entrarCompleto(page);
+  // 1. incluir quem já é membro: não chama o servidor e leva para "Alterar papéis e projetos"
+  await page.getByRole('button', { name: 'Incluir membro' }).click();
+  await page.getByLabel('E-mail do login').fill('LEITORA@example.com');
+  await page.getByRole('dialog').getByRole('button', { name: 'Incluir' }).click();
+  await expect(page.getByRole('dialog', { name: 'Papéis e projetos de leitora@example.com' })).toBeVisible();
+  await expect(page.getByText('Este e-mail já é membro do painel. Altere os papéis e os projetos aqui.')).toBeVisible();
+  expect(est.chamadas.some(c => c.nome === 'adm_membro_incluir')).toBe(false);
+  await page.keyboard.press('Escape');
+  // 2. precisa_de_exatamente_um_autenticador conforme ativado_em
+  await page.getByRole('button', { name: 'Ativar agora novo@example.com' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ativar agora' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText(/um administrador do projeto no Supabase precisa apagar os autenticadores dela antes/);
+  await expect(page.getByRole('dialog').getByRole('alert')).not.toContainText('Apagar autenticador');
+  // M1: sem tentativa recente
+  ativar = { erro: 'pessoa_nao_entrou_no_painel' };
+  await page.getByRole('dialog').getByRole('button', { name: 'Ativar agora' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('A pessoa precisa entrar na página e ver "ainda não ativado" antes de você ativar. Peça para ela entrar de novo e ative em até 30 minutos.');
+  await page.keyboard.press('Escape');
+  ativar = { erro: 'precisa_de_exatamente_um_autenticador' };
+  await page.getByRole('button', { name: 'Ativar agora leitora@example.com' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Ativar agora' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('use "Apagar autenticador"');
+  await page.keyboard.press('Escape');
+  // 3. reset com nao_e_membro: texto próprio
+  await page.getByRole('button', { name: 'Apagar o autenticador de leitora@example.com' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Apagar o autenticador' }).click();
+  await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Esta pessoa não está mais na lista de membros. Recarregue a lista.');
+  await page.keyboard.press('Escape');
+  // 5. o próprio papel de administrador fica travado
+  await page.getByRole('button', { name: 'Alterar papéis e projetos de pessoa@example.com' }).click();
+  const caixa = page.getByRole('dialog').getByRole('checkbox', { name: /Administrador do painel/ });
+  await expect(caixa).toBeChecked();
+  await expect(caixa).toBeDisabled();
+  await expect(page.getByRole('dialog').getByText('Você não pode tirar o seu próprio papel de administrador. Peça a outro administrador do painel.')).toBeVisible();
+  // e na pessoa de outra pessoa a caixa continua livre
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Alterar papéis e projetos de leitora@example.com' }).click();
+  await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Administrador do painel/ })).toBeEnabled();
+});
+
+test('diário: resposta que chega depois de trocar de tela é descartada', async ({ page }) => {
+  let soltar;
+  const espera = new Promise(r => { soltar = r; });
+  await abrir(page, { rpc: {
+    meus_projetos: { admin_painel: false, projetos: [projeto('rudder-pm', 'Rudder PM'), projeto('aferi', 'Aferi')] },
+    backlog: (a) => backlogResp({ projeto: { id: a.p_projeto, nome: a.p_projeto === 'aferi' ? 'Aferi' : 'Rudder PM', criterios: [], caminho: 'docs/backlog.md' } }),
+    sincronizacoes: { sincronizacoes: [{ em: agoraIso(1), resultado: 'aceita', motivo: null, commit: 'abc1234def', evento: 'push', lidos: 7, novos: 1, alterados: 0, concluidos: 0, sumidos: 0, versao_leitor: '1.0' }] }
+  } });
+  await page.route(/\/rest\/v1\/rpc\/sincronizacoes$/, async route => { await espera; await route.fallback(); });
+  await entrarCompleto(page);
+  await page.getByRole('link', { name: /Rudder PM/ }).click();
+  await page.getByRole('tab', { name: 'Diário' }).click();
+  await expect(page.getByText('Carregando o diário...')).toBeVisible();
+  await page.getByRole('tab', { name: /Itens/ }).click();
+  soltar();
+  await page.waitForTimeout(300);
+  await expect(page.getByText('7 itens lidos')).toHaveCount(0);
+  await expect(page.getByText(/Mostrando \d+ de \d+ itens/)).toBeVisible();
+  // a resposta descartada não é reaproveitada: voltar ao Diário consulta de novo
+  await page.getByRole('tab', { name: 'Diário' }).click();
+  await expect(page.getByText('7 itens lidos')).toBeVisible();
+  expect(est.chamadas.filter(c => c.nome === 'sincronizacoes').length).toBe(2);
+});
+
+test('faixa do administrador só com ativações e apagamentos: informação, com link para o registro', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM')],
+    alerta_autenticador: { recusas_7_dias: 0, ultima_recusa_em: null, membros_suspensos: 0, ativacoes_7_dias: 1, resets_autenticador_7_dias: 0 } } } });
+  await entrarCompleto(page);
+  await expect(page.getByText('Nos últimos 7 dias: 1 ativação de membro. Se não reconhecer alguma, confira o registro de acessos.')).toBeVisible();
+  await expect(page.getByText(/trate como tentativa/)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Ver o registro de acessos' })).toBeVisible();
+});
+
+test('faixa do administrador some quando todos os números são zero', async ({ page }) => {
+  await abrir(page, { rpc: { meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM')],
+    alerta_autenticador: { recusas_7_dias: 0, ultima_recusa_em: null, membros_suspensos: 0, ativacoes_7_dias: 0, resets_autenticador_7_dias: 0 } } } });
+  await entrarCompleto(page);
+  await expect(page.getByRole('heading', { name: 'Projetos' })).toBeVisible();
+  await expect(page.getByText(/últimos 7 dias|membro suspenso/)).toHaveCount(0);
 });
