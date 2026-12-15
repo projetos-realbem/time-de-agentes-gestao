@@ -29,9 +29,9 @@
 
   if (!CFG || !window.supabase) {
     app.hidden = false;
-    app.append(h('main', null, h('div', { class: 'coluna' },
-      h('p', { class: 'marca' }, 'Time de agentes · Gestão'),
-      h('p', { role: 'alert' }, 'Não foi possível abrir o painel. Recarregue a página; se continuar, avise um administrador do painel.'))));
+    anexar(app, [h('main', null, h('div', { class: 'coluna' },
+      h('p', { class: 'marca' }, 'Time de agentes da Realbem'),
+      h('p', { role: 'alert' }, 'Não foi possível abrir o painel. Recarregue a página; se continuar, avise um administrador do painel.')))]);
     return;
   }
 
@@ -84,11 +84,11 @@
     return h('footer', { class: 'rodape' },
       'Finalidade: gestão da ferramenta Time de agentes. É proibido usar estas informações para avaliar desempenho, jornada ou produtividade de pessoas. Itens de segurança aparecem só com título neutro; o detalhe fica no repositório de cada projeto.');
   }
-  function titulo(t) { document.title = t + ' · Time de agentes'; }
+  function titulo(t) { document.title = t + ' · Time de agentes da Realbem'; }
 
   // Tela antes de entrar (sem barra do topo)
   function telaSimples(tit, larga) {
-    const col = h('div', { class: larga ? 'coluna-larga' : 'coluna' }, h('p', { class: 'marca' }, 'Time de agentes · Gestão'));
+    const col = h('div', { class: larga ? 'coluna-larga' : 'coluna' }, h('p', { class: 'marca' }, 'Time de agentes da Realbem'));
     fecharPainel(false);
     app.replaceChildren(h('main', { id: 'conteudo' }, col), rodape());
     titulo(tit);
@@ -106,7 +106,7 @@
   function topo(nav) {
     const link = (href, t, atual) => h('a', { href, 'aria-current': atual ? 'page' : null }, t);
     return h('header', { class: 'top' },
-      h('span', { class: 'marca' }, 'Time de agentes · Gestão'),
+      h('span', { class: 'marca' }, 'Time de agentes da Realbem'),
       h('nav', { 'aria-label': 'Principal' },
         link('#/', 'Projetos', nav === 'projetos'),
         S.admin ? link('#/admin/projetos', 'Administração', nav === 'admin') : null),
@@ -361,11 +361,11 @@
         await decidirFator(email);
       });
     });
-    col.append(
+    anexar(col, [
       op.sessaoTerminou ? faixa('info', 'ℹ', 'A sua sessão terminou. Entre de novo para continuar.') : null,
       h('h1', null, 'Entrar'), form,
       h('p', { class: 'muted small' }, 'Por segurança, nada fica guardado neste navegador: você entra de novo a cada vez que abre a página.'),
-      h('p', { class: 'muted small' }, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.'));
+      h('p', { class: 'muted small' }, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.')]);
     if (op.erro) msg.textContent = op.erro;
     (op.email ? inpSenha : cEmail.input).focus();
   }
@@ -434,10 +434,10 @@
     const cCod = campoCodigo('Código', enviar);
     const form = h('form', { novalidate: true }, cCod, btn, msg);
     form.addEventListener('submit', ev => { ev.preventDefault(); enviar(); });
-    col.append(h('h1', null, 'Código do autenticador'),
+    anexar(col, [h('h1', null, 'Código do autenticador'),
       h('p', null, 'Abra o aplicativo autenticador no celular e digite o código de 6 números que aparece para o Time de agentes.'),
       form,
-      botao('Voltar', 'discreto', async () => { await encerrarSemRecarregar(); telaEntrada({ email }); }));
+      botao('Voltar', 'discreto', async () => { await encerrarSemRecarregar(); telaEntrada({ email }); })]);
     cCod.input.focus();
   }
 
@@ -464,9 +464,9 @@
       await encerrarSemRecarregar();
       telaEntrada({ email: S.user && S.user.email });
     });
-    col.append(h('h1', null, 'Cadastrar o autenticador'),
+    anexar(col, [h('h1', null, 'Cadastrar o autenticador'),
       faixa('info', 'ℹ', 'Faça este cadastro com um administrador do painel ao seu lado. Depois de cadastrar, mostre a ele o nome do autenticador: ele confere e ativa o seu acesso.'),
-      area, cancelar);
+      area, cancelar]);
     let fatorId = null;
 
     // desfaz TOTP não verificado que tenha sobrado de tentativa anterior
@@ -528,7 +528,7 @@
     const cCod = campoCodigo('Código', enviar);
     const form = h('form', { novalidate: true }, cCod, btn, msg);
     form.addEventListener('submit', ev => { ev.preventDefault(); enviar(); });
-    area.replaceChildren(
+    (area.replaceChildren(), anexar(area, [
       h('h2', null, '1. Leia o QR code com o aplicativo'),
       img,
       h('p', null, 'Não consegue ler o QR code? Digite esta chave no aplicativo:'),
@@ -536,7 +536,7 @@
       h('p', { class: 'chave' }, chaveAgrupada),
       copiar,
       h('h2', null, '2. Digite o código que o aplicativo mostrar'),
-      form);
+      form]));
     cCod.input.focus();
   }
 
@@ -553,13 +553,13 @@
       if (r === 'negado') msg.textContent = 'O acesso ainda não foi ativado. Confira com o administrador e clique de novo.';
       else if (r && r.erro) msg.textContent = r.erro;
     }));
-    col.append(h('h1', null, h('span', { 'aria-hidden': 'true' }, '✓ '), 'Autenticador cadastrado'),
+    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '✓ '), 'Autenticador cadastrado'),
       h('p', null, 'Agora um administrador do painel precisa ativar o seu acesso. Mostre a ele esta tela.'),
       h('dl', { class: 'destaque-box' },
         h('dt', null, 'Nome do autenticador'), h('dd', null, c.nome),
         h('dt', null, 'Cadastrado às'), h('dd', null, fHora(c.em))),
       h('p', null, 'Depois que o administrador ativar, clique no botão abaixo.'),
-      h('div', { class: 'botoes' }, btn, botao('Sair', 'discreto', sair)), msg);
+      h('div', { class: 'botoes' }, btn, botao('Sair', 'discreto', sair)), msg]);
     btn.focus();
   }
 
@@ -593,21 +593,21 @@
         h('p', null, 'O aplicativo deixa de funcionar para este painel. Você vai cadastrar um novo agora e o administrador precisa ativá-lo.'),
         h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => d.close())));
     });
-    col.append(h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'O seu acesso ao painel não está liberado'),
+    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'O seu acesso ao painel não está liberado'),
       h('p', null, 'O login e o código estão certos, mas este login não tem acesso ao painel agora. Isso acontece quando o acesso ainda não foi ativado, foi desativado, ou quando o autenticador mudou depois da ativação.'),
       h('p', null, 'Fale com um administrador do painel.'),
       btn, msg,
       h('details', { class: 'criterios' }, h('summary', null, 'Precisa cadastrar o autenticador de novo?'),
         h('p', null, 'Só faça isto com um administrador do painel ao seu lado: ele precisa ativar o novo autenticador.'), apagar),
-      h('div', { class: 'botoes' }, botao('Sair', 'discreto', sair)));
+      h('div', { class: 'botoes' }, botao('Sair', 'discreto', sair))]);
     btn.focus();
   }
 
   function telaBloqueio() {
     const col = telaSimples('Acesso bloqueado');
     const b = botao('Sair', '', sair);
-    col.append(h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Acesso bloqueado por segurança'),
-      h('p', null, 'Este login tem mais de um autenticador cadastrado. Para proteger o painel, o acesso fica bloqueado até um administrador conferir. Fale com um administrador do painel.'), b);
+    anexar(col, [h('h1', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Acesso bloqueado por segurança'),
+      h('p', null, 'Este login tem mais de um autenticador cadastrado. Para proteger o painel, o acesso fica bloqueado até um administrador conferir. Fale com um administrador do painel.'), b]);
     b.focus();
   }
 
@@ -626,7 +626,7 @@
     let d;
     try { d = await rpc('meus_projetos'); } catch (e) {
       if (e === ERRO_SESSAO) return;
-      col.replaceChildren(h('p', { class: 'marca' }, 'Time de agentes · Gestão'), erroCarga('os seus projetos', e, carregarInicio), botao('Sair', 'discreto', sair));
+      col.replaceChildren(h('p', { class: 'marca' }, 'Time de agentes da Realbem'), erroCarga('os seus projetos', e, carregarInicio), botao('Sair', 'discreto', sair));
       return;
     }
     if (negado(d)) return S.cadastrado ? telaAtivacaoPendente() : telaNaoLiberado();
@@ -939,7 +939,7 @@
       });
       listaEl.replaceChildren(...blocos);
     };
-    alvo.append(h('div', { class: 'botoes' }, botFiltros), filtros, h('div', null, limpar), contador, listaEl);
+    anexar(alvo, [h('div', { class: 'botoes' }, botFiltros), filtros, h('div', null, limpar), contador, listaEl]);
     atualizar();
   }
 
@@ -1013,27 +1013,27 @@
       let r;
       try { r = await rpc('historico_item', { p_projeto: S.proj, p_item: item.id }); } catch (e) {
         if (e === ERRO_SESSAO) return;
-        histArea.replaceChildren(h('div', { role: 'alert' }, h('p', null, msgCarga('o histórico', e)), botao('Tentar de novo', '', carregarHistorico)));
+        (histArea.replaceChildren(), anexar(histArea, [h('div', { role: 'alert' }, h('p', null, msgCarga('o histórico', e)), botao('Tentar de novo', '', carregarHistorico))]));
         return;
       }
       if (negado(r)) { fecharPainel(false); return tratarNegado('projeto'); }
       const hs = (r && r.historico) || [];
       if (!hs.length) { histArea.replaceChildren(h('p', { class: 'muted' }, 'Nenhuma mudança registrada para este item nos últimos 12 meses.')); return; }
-      histArea.replaceChildren(h('ul', { class: 'hist' }, hs.map(x => h('li', null,
+      (histArea.replaceChildren(), anexar(histArea, [h('ul', { class: 'hist' }, hs.map(x => h('li', null,
         h('span', { class: 'muted small' }, fDH(x.em) + ' · '), fraseHistorico(x),
-        x.commit ? [' · commit ', h('span', { class: 'mono', title: x.commit }, commit7(x.commit))] : null))));
+        x.commit ? [' · commit ', h('span', { class: 'mono', title: x.commit }, commit7(x.commit))] : null)))]));
     }
     const fechar = h('button', { type: 'button', class: 'btn so-comp', 'aria-label': 'Fechar o item', onclick: () => fecharPainel(true) }, '✕');
     const voltar = h('button', { type: 'button', class: 'btn so-cel', onclick: () => fecharPainel(true) }, 'Voltar ao backlog');
     const tit = h('h2', { id: 'painel-t', tabindex: '-1' }, i.titulo);
-    p.replaceChildren(
+    (p.replaceChildren(), anexar(p, [
       h('div', { class: 'topo' }, voltar, h('span', { class: 'mono' }, i.id), fechar),
       tit,
       h('div', { class: 'selos' }, seloSit(i.situacao), seloPrio(i.prioridade), seg ? seloSeg() : null, i.sumiu ? seloSumiu() : null),
       seg ? faixa('info', '🔒', 'Item de segurança: aqui aparecem só o título neutro, a prioridade, o prazo e a situação. O detalhe fica no repositório do projeto, com acesso restrito.') : null,
       i.sumiu ? faixa('atencao', '⚠', 'Este item não está mais no arquivo. Ele continua aqui como alerta até voltar ao arquivo. Confira com o Product Owner se foi apagado por engano.') : null,
       dl,
-      h('section', { 'aria-labelledby': 'hist-t' }, h('h3', { id: 'hist-t' }, 'Histórico'), btnHist, histArea));
+      h('section', { 'aria-labelledby': 'hist-t' }, h('h3', { id: 'hist-t' }, 'Histórico'), btnHist, histArea)]));
     tit.focus();
   }
   function fraseHistorico(x) {
@@ -1057,14 +1057,14 @@
     const d = S.dados;
     if (!d.passos.length) { alvo.append(vazio('O backlog deste projeto não tem próximos passos recomendados.')); return; }
     const porId = ref => d.itens.find(i => i.id === ref);
-    alvo.append(h('ol', { class: 'passos' }, d.passos.map(s => {
+    anexar(alvo, [h('ol', { class: 'passos' }, d.passos.map(s => {
       const seg = s.classe === 'seguranca';
       const alvoItem = s.item_ref ? porId(s.item_ref) : null;
       const ver = alvoItem ? botao('Ver o item ' + s.item_ref, 'discreto', () => abrirItem(alvoItem, null)) : null;
       return h('li', null, seg
         ? [seloSeg(), ' ', 'Passo ligado a um item de segurança. O detalhe está no repositório.', ver ? [' ', ver] : null]
         : [h('span', { class: 'pre' }, s.texto || ''), ver ? [' ', ver] : null]);
-    })));
+    }))]);
   }
 
   // ---------------------------------------------------------------------
@@ -1092,7 +1092,7 @@
       if (!ss.length) { area.replaceChildren(vazio('Ainda não chegou nenhuma cópia deste projeto.')); return; }
       const RES = { aceita: ['Aceita', '✓', 'r-ok'], sem_mudanca: ['Sem mudança', '=', 'r-igual'], recusada: ['Recusada', '✕', 'r-rec'] };
       const ORI = { push: 'Mudança no ramo oficial', workflow_dispatch: 'Reenvio manual' };
-      area.replaceChildren(h('table', { class: 'resp' },
+      (area.replaceChildren(), anexar(area, [h('table', { class: 'resp' },
         h('caption', { class: 'sr' }, 'Diário das sincronizações'),
         h('thead', null, h('tr', null, ['Data', 'Resultado', 'Origem', 'Commit', 'Números ou motivo'].map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', null, ss.map(s => {
@@ -1106,7 +1106,7 @@
             h('td', { 'data-r': 'Origem' }, ORI[s.evento] || 'Outra origem'),
             h('td', { 'data-r': 'Commit' }, s.commit ? h('span', { class: 'mono', title: s.commit }, commit7(s.commit)) : vazioTraco(), s.versao_leitor ? ' · Leitor ' + s.versao_leitor : null),
             h('td', { 'data-r': 'Detalhe' }, num));
-        }))));
+        })))]));
     }
     carregar();
   }
@@ -1257,11 +1257,11 @@
       alvo.replaceChildren(cadastrar, vazio('Nenhum projeto cadastrado. Clique em Cadastrar projeto para ligar o primeiro repositório.'));
       return;
     }
-    alvo.replaceChildren(cadastrar, h('ul', { class: 'lista-proj' }, S.admProjetos.map(p => h('li', null,
+    (alvo.replaceChildren(), anexar(alvo, [cadastrar, h('ul', { class: 'lista-proj' }, S.admProjetos.map(p => h('li', null,
       h('div', null, h('div', null, h('strong', null, p.nome), p.ativo ? null : [' ', h('span', { class: 'selo m-desat' }, 'Inativo')]),
         h('div', { class: 'mono small muted' }, p.id), h('div', { class: 'small' }, linhaCopia(copiaDe(p.id)))),
       chaveVitrine(p),
-      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome })))));
+      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome }))))]));
   }
 
   function chaveVitrine(p) {
@@ -1389,7 +1389,7 @@
       const vis = ms.filter(m => F.has(situacaoMembro(m).k));
       if (!ms.length) { listaEl.replaceChildren(vazio('Nenhum membro cadastrado.')); return; }
       if (!vis.length) { listaEl.replaceChildren(vazio('Nenhum membro com estes filtros.')); return; }
-      listaEl.replaceChildren(h('ul', { class: 'membros' }, vis.map(m => h('li', null, cartaoMembro(m, recarregar)))));
+      (listaEl.replaceChildren(), anexar(listaEl, [h('ul', { class: 'membros' }, vis.map(m => h('li', null, cartaoMembro(m, recarregar))))]));
     };
     alvo.replaceChildren(incluir, h('div', { class: 'filtros' }, filtro), listaEl);
     desenhar();
@@ -1519,7 +1519,7 @@
       corpo.append(formP);
     }
     const projetos = (S.admProjetos || (S.meus && S.meus.projetos) || []);
-    corpo.append(h('h3', null, 'Projetos'));
+    anexar(corpo, [h('h3', null, 'Projetos')]);
     if (m.admin_painel) corpo.append(h('p', { class: 'muted' }, 'Administrador do painel já vê todos os projetos.'));
     if (!projetos.length) corpo.append(h('p', { class: 'muted' }, 'Nenhum projeto cadastrado.'));
     const ul = h('ul', { class: 'lista-proj' });
@@ -1551,7 +1551,7 @@
         if (novo !== 'nenhum') m.projetos.push({ projeto: p.id, ve_seguranca: novo === 'seg' });
         avisar('Acesso a ' + p.nome + ' atualizado.');
       });
-      ul.append(h('li', null, h('label', { for: id }, p.nome), sel));
+      anexar(ul, [h('li', null, h('label', { for: id }, p.nome), sel)]);
     });
     corpo.append(ul, h('div', { class: 'botoes' }, botao('Fechar', 'p', () => j.close())));
     const primeiro = corpo.querySelector('input,select,button');
