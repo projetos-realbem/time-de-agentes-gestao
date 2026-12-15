@@ -31,6 +31,17 @@ select 'auth.jwt()', has_function_privilege('postgres', 'auth.jwt()', 'execute')
 union all
 select 'referenciar auth.users (FK de membros)', has_table_privilege('postgres', 'auth.users', 'references');
 
+-- 3b. Para adm_membro_resetar_autenticador (migration c): o papel postgres apaga
+--     fatores, sessões e refresh tokens de um login, e as colunas existem.
+--     Esperado: tudo true e 2 linhas de colunas. Se der false, a função falha
+--     inteira (nada é apagado nem suspenso) e o celular perdido volta a ser
+--     tratado no painel do Supabase.
+select o as objeto, has_table_privilege('postgres', o, 'delete') as apaga
+  from unnest(array['auth.mfa_factors', 'auth.sessions', 'auth.refresh_tokens']) o;
+select table_name, column_name, udt_name from information_schema.columns
+ where table_schema = 'auth' and (table_name, column_name) in (('refresh_tokens', 'user_id'), ('refresh_tokens', 'session_id'))
+ order by 1, 2;
+
 -- 4. Nada do Time de agentes existe ainda. Esperado: 0 linhas.
 select nspname from pg_namespace where nspname like 'time\_agentes%';
 

@@ -26,7 +26,7 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 |---|---|
 | Estrutura (schemas `time_agentes` fechado e `time_agentes_api` janela; tabelas; regras puras; registros só de inclusão; retenção) | `supabase/migrations/20261215a_time_agentes_estrutura.sql` |
 | Funções (porta da gestão com N1, gestão, administração, vitrine, recebimento) e liberações uma a uma | `supabase/migrations/20261215b_time_agentes_funcoes.sql` |
-| Contrato da tela da gestão: `adm_projetos()`, caminho do arquivo em `backlog()`, alerta de autenticador (B10) em `meus_projetos()` | `supabase/migrations/20261215c_time_agentes_contrato_tela.sql` |
+| Contrato da tela da gestão: `adm_projetos()`, caminho do arquivo em `backlog()`, alerta de autenticador (B10) em `meus_projetos()`, ativação sem limite de 15 minutos, `adm_membro_resetar_autenticador()` (celular perdido) | `supabase/migrations/20261215c_time_agentes_contrato_tela.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
@@ -59,11 +59,13 @@ node --test supabase/functions/ta-backlog/
 
 ## Contrato da tela da gestão (migration `c`)
 
-Só funções; nenhuma tabela nem dado muda, e ela pode ser aplicada por cima de `a` e `b` (ou reaplicada).
+Só funções; nenhuma tabela nem dado muda ao aplicar, e ela pode ser aplicada por cima de `a` e `b` (ou reaplicada). Antes, rodar o bloco 3b de `time_agentes/conferir_labdame.sql`.
 
 - `adm_projetos()`: só administrador do painel. Devolve `{"projetos": [...]}` com `id`, `nome`, `repositorio_nome`, `repositorio_id`, `repositorio_dono_id`, `ramo`, `caminho`, `ativo` e `vitrine_publica` de todos os projetos, inclusive os inativos. É o que a tela usa para preencher `adm_projeto_salvar` sem redigitar. Grava uma linha em `acessos` (visão `adm_projetos`), como as outras.
 - `backlog()`: `projeto.caminho` traz o caminho do arquivo do backlog no repositório (para o estado "sem cópia").
 - `meus_projetos()`: para administrador do painel, a chave `alerta_autenticador` com `recusas_7_dias` (recusas `negado_fator` nos últimos 7 dias), `ultima_recusa_em` (a mais recente delas, ou nulo) e `membros_suspensos` (membros hoje suspensos por autenticador, de qualquer data). Só números e data: quem é aparece em `adm_membros()` e `adm_acessos()`, que a tela chama só se o administrador abrir. Para os demais membros a chave não vem. Não grava linha extra em `acessos`.
+- `adm_membro_ativar(p_user)`: **sem o limite de 15 minutos** (decisão do dono do painel em 15/12/2026: o autenticador basta; o limite vinha do gate OWASP, B5). Continua: só administrador do painel, nunca a si mesmo, só membro, exatamente um autenticador TOTP verificado, que fica guardado. A resposta traz `autenticador` (o nome) e `cadastrado_em`, para o administrador conferir com a pessoa.
+- `adm_membro_resetar_autenticador(p_user)` (celular perdido): só administrador do painel, nunca a si mesmo, só **membro do painel** (login do Lab Dame que não é membro responde `nao_e_membro` e não é tocado). Suspende o membro (`motivo_suspensao` = `manual`, sem fator guardado), apaga **todos** os autenticadores do login em `auth.mfa_factors`, os refresh tokens e as sessões. Responde `{"ok": true, "autenticadores_apagados": n, "sessoes_encerradas": n}` e fica registrado em `acessos` (visão `adm_membro_resetar_autenticador`, alvo nos filtros). Depois, a pessoa cadastra o autenticador novo e um administrador a ativa de novo. Atenção: o login é do projeto inteiro; se a pessoa também usar o Lab Dame com segundo fator, lá ela terá de cadastrar o autenticador de novo.
 
 ## Regra para migrations futuras nestes schemas
 
@@ -84,6 +86,6 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
    select f.user_id, f.id, true, true, now() from auth.mfa_factors f
     where f.user_id = '<uuid do login>' and f.status = 'verified' and f.factor_type = 'totp';
    ```
-   O segundo administrador e os leitores entram pela função `adm_membro_incluir` e são ativados por `adm_membro_ativar`, na presença de um administrador: o autenticador tem de ter sido cadastrado há no máximo 15 minutos.
+   O segundo administrador e os leitores entram pela função `adm_membro_incluir` e são ativados por `adm_membro_ativar`, na presença de um administrador, que confere o nome e a data do autenticador devolvidos. (Até a migration `c` o autenticador tinha de ter sido cadastrado há no máximo 15 minutos; o limite caiu por decisão de 15/12/2026.)
 9. Cadastrar cada projeto (`adm_projeto_salvar`) com os ids numéricos do repositório e do dono e o ramo oficial; copiar o leitor e instalar o workflow no repositório; definir a variável `TA_DONO_DO_BACKLOG`.
 10. Rodar o teste de portas fechadas contra o projeto, só leitura, com a chave pública.

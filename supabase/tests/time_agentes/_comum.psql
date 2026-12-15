@@ -110,6 +110,9 @@ select ('50000000-0000-0000-0000-00000000000' || k)::uuid, ('a0000000-0000-0000-
        'aal2', ('f0000000-0000-0000-0000-00000000000' || k)::uuid
   from generate_series(1, 6) k;
 insert into auth.sessions(id, user_id, aal) values ('50000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000007', 'aal1');
+insert into auth.refresh_tokens(token, user_id, revoked, session_id)
+select 'rt-ficticio-' || right(s.id::text, 2), s.user_id::text, false, s.id from auth.sessions s;
+insert into auth.mfa_challenges(factor_id) select f.id from auth.mfa_factors f;
 
 insert into time_agentes.config(chave, valor) values ('aud', 'https://exemplo.supabase.co/functions/v1/ta-backlog');
 insert into time_agentes.projetos(id, nome, repositorio_id, repositorio_dono_id, ramo) values
