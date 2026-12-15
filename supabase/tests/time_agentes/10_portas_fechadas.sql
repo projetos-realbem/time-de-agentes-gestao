@@ -43,7 +43,7 @@ insert into _chk(teste, obtido, esperado) values
       and a.grantee in ('anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)),
   'adm_acessos:authenticated,adm_membro_ativar:authenticated,adm_membro_desativar:authenticated,'
   || 'adm_membro_incluir:authenticated,adm_membro_projeto:authenticated,adm_membros:authenticated,'
-  || 'adm_projeto_salvar:authenticated,adm_vitrine:authenticated,backlog:authenticated,historico_item:authenticated,'
+  || 'adm_projeto_salvar:authenticated,adm_projetos:authenticated,adm_vitrine:authenticated,backlog:authenticated,historico_item:authenticated,'
   || 'meus_projetos:authenticated,receber_backlog:service_role,sincronizacoes:authenticated,'
   || 'vitrine:anon,vitrine:authenticated'),
  ('toda função dos dois schemas com search_path fixo e vazio',
@@ -76,7 +76,7 @@ drop function time_agentes_api.funcao_nova_de_teste();
 -- _fechar() tirou também as liberações; a migration as repete depois. Aqui, o mesmo:
 grant execute on function time_agentes_api.vitrine() to anon, authenticated;
 grant execute on function time_agentes_api.meus_projetos(), time_agentes_api.backlog(text, boolean),
-  time_agentes_api.historico_item(text, text), time_agentes_api.sincronizacoes(text),
+  time_agentes_api.historico_item(text, text), time_agentes_api.sincronizacoes(text), time_agentes_api.adm_projetos(),
   time_agentes_api.adm_projeto_salvar(text, text, text, bigint, bigint, text, text, boolean),
   time_agentes_api.adm_vitrine(text, boolean), time_agentes_api.adm_membro_incluir(text, boolean, boolean),
   time_agentes_api.adm_membro_ativar(uuid), time_agentes_api.adm_membro_desativar(uuid),
@@ -94,6 +94,7 @@ insert into _chamadas values
  ('backlog', 'select time_agentes_api.backlog(''proj-a'')::text'),
  ('historico_item', 'select time_agentes_api.historico_item(''proj-a'', ''BL-001'')::text'),
  ('sincronizacoes', 'select time_agentes_api.sincronizacoes(''proj-a'')::text'),
+ ('adm_projetos', 'select time_agentes_api.adm_projetos()::text'),
  ('adm_projeto_salvar', 'select time_agentes_api.adm_projeto_salvar(''proj-x'', ''X'', null, 9, 9, ''main'')::text'),
  ('adm_vitrine', 'select time_agentes_api.adm_vitrine(''proj-a'', true)::text'),
  ('adm_membro_incluir', 'select time_agentes_api.adm_membro_incluir(''novo@teste.invalid'', true, true)::text'),
@@ -109,7 +110,8 @@ insert into _internas values
  ('_recusar', 'select time_agentes._recusar(null, ''{}'', ''{}'', ''x'')::text'),
  ('_limpar', 'select time_agentes._limpar()::text'),
  ('_fechar', 'select time_agentes._fechar()::text'),
- ('_normalizar_item', 'select time_agentes._normalizar_item(''{}'')::text');
+ ('_normalizar_item', 'select time_agentes._normalizar_item(''{}'')::text'),
+ ('_alerta_autenticador', 'select time_agentes._alerta_autenticador()::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------
