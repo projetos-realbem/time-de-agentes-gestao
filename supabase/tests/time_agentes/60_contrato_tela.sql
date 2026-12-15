@@ -34,7 +34,8 @@ insert into _chk(teste, obtido, esperado) values
  ('adm_projetos: cada projeto com exatamente os campos do cadastro',
   (select string_agg(distinct k, ',' order by k) from _r, jsonb_array_elements(r->'projetos') p, jsonb_object_keys(p) k
     where caso = 'adm'),
-  'ativo,caminho,id,nome,ramo,repositorio_dono_id,repositorio_id,repositorio_nome,vitrine_publica'),
+  -- 'pastas' entrou na migration e (fase 2, spec v3 9.6)
+  'ativo,caminho,id,nome,pastas,ramo,repositorio_dono_id,repositorio_id,repositorio_nome,vitrine_publica'),
  ('adm_projetos: valores do cadastro de proj-b',
   (select concat_ws('|', p->>'nome', p->>'repositorio_nome', p->>'repositorio_id', p->>'repositorio_dono_id', p->>'ramo',
                     p->>'caminho', p->>'vitrine_publica')

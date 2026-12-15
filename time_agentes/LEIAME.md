@@ -1,4 +1,4 @@
-# Time de agentes, fase 1: backlog central
+# Time de agentes: backlog central (fase 1) e atividade dos agentes (fase 2)
 
 Terceiro sistema no projeto Supabase `labdame`, ao lado do Lab Dame (`public`) e do My Notes (`mynotes`). Não muda nenhuma tabela, função ou policy deles. Desenho: `painel-automatico-v2.md`, o parecer de Segurança da v2 (condições N1 a N7) e o parecer do gate OWASP da fase 1, no repositório do plugin `time-de-produto`.
 
@@ -11,8 +11,10 @@ supabase/migrations/20261215a_time_agentes_estrutura.sql
 supabase/migrations/20261215b_time_agentes_funcoes.sql
 supabase/migrations/20261215c_time_agentes_contrato_tela.sql
 supabase/migrations/20261215d_time_agentes_numeros.sql
+supabase/migrations/20261215e_time_agentes_atividade.sql
 supabase/functions/ta-backlog/          (função e testes)
-supabase/config.toml                    (só o bloco [functions.ta-backlog])
+supabase/functions/ta-aviso/            (função e testes, fase 2)
+supabase/config.toml                    (só os blocos [functions.ta-backlog] e [functions.ta-aviso])
 supabase/tests/time_agentes/            (testes de banco)
 time_agentes/                           (leitor, workflow de exemplo, conferência, este LEIAME)
 ```
@@ -29,7 +31,10 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 | Funções (porta da gestão com N1, gestão, administração, vitrine, recebimento) e liberações uma a uma | `supabase/migrations/20261215b_time_agentes_funcoes.sql` |
 | Contrato da tela da gestão: `adm_projetos()`, caminho do arquivo em `backlog()`, alerta de autenticador (B10) em `meus_projetos()`, ativação sem limite de 15 minutos, `adm_membro_resetar_autenticador()` (celular perdido) | `supabase/migrations/20261215c_time_agentes_contrato_tela.sql` |
 | Números da visão geral: `numeros` em cada projeto de `meus_projetos()` | `supabase/migrations/20261215d_time_agentes_numeros.sql` |
+| Atividade dos agentes (fase 2): execuções, guarda de 90 dias, limites, consultas da aba Atividade, pastas dos projetos, vitrine | `supabase/migrations/20261215e_time_agentes_atividade.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
+| Função de recebimento dos avisos de atividade (chave de envio; origem embaralhada) | `supabase/functions/ta-aviso/` |
+| Gancho do plugin que manda os avisos (desligado por padrão) | repositório do plugin `time-de-produto`, 1.4.0: `hooks/hooks.json`, `scripts/painel-aviso.mjs`, `tests/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
 | Conferência só de leitura no projeto, antes de aplicar | `time_agentes/conferir_labdame.sql` |
@@ -55,6 +60,9 @@ TA_PG_CONTAINER=<nome do container> bash supabase/tests/time_agentes/rodar.sh
 python3 -m unittest discover -s time_agentes/leitor -v
 # função (Node 23.6 ou mais novo; o index.ts roda com Deno simulado)
 node --test supabase/functions/ta-backlog/
+node --test supabase/functions/ta-aviso/
+# gancho do plugin (na raiz do repositório do plugin; nenhuma conexão real)
+node --test tests/
 ```
 
 `TA_SABOTAGEM=arquivo.sql` aplica um SQL depois das migrations, para provar que os testes falham quando uma regra é aberta.
@@ -93,6 +101,89 @@ ou `"numeros": null` quando o projeto nunca teve cópia aceita (só recusadas, o
 - Itens que sumiram do arquivo ficam fora de todos os números.
 - Não grava linha extra em `acessos` (continua uma por chamada de `meus_projetos()`).
 
+## Atividade dos agentes (migration `e`, fase 2)
+
+Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contrato da tela: `painel-gestao-tela-spec-v3-atividade.md`, seções 1.1 e 9, com as decisões do dono de 15/12/2026 (sem exportação nesta versão; atualização automática do Fluxo a cada 30 s; estimativa de horas calculada na tela). Aplicável por cima de `a` a `d`.
+
+**Finalidade:** gestão do uso da ferramenta. É proibido usar para avaliar desempenho, jornada ou produtividade de pessoas.
+
+### Caminho do aviso
+
+1. Gancho do plugin (`SubagentStart` e `SubagentStop`, só os dez agentes `time-de-produto:*`, em segundo plano, prazo de 5 s). Só manda se a pessoa ligou o envio e preencheu endereço, chave e apelido (configuração do plugin; a chave fica no cofre de credenciais do Claude Code). Manda exatamente: `tipo` (`inicio`/`fim`), `agente`, `pasta` (nome final da pasta onde a sessão começou, sem acento; pasta pessoal, raiz e temporárias viram `(sem projeto)`; nome fora do formato vira `(outro)`), `apelido`, `versao`, `sessao` e `execucao` (SHA-256 dos identificadores do Claude Code, 32 hex).
+2. Função `ta-aviso`: confere a chave de envio (`x-ta-chave`, tempo constante), a lista fechada e o formato; embaralha o endereço de origem com `TA_AVISO_SAL` (HMAC-SHA256) e chama `receber_aviso` com a chave de serviço. Responde só códigos; registra só códigos.
+3. `time_agentes_api.receber_aviso(p_aviso, p_origem)` (só `service_role`): confere tudo de novo e:
+   - **formato** fora da lista (campo a mais ou a menos, agente fora da lista, apelido, versão, ids, pasta com mais de 100, origem que não é 64 hex): `{"resultado":"recusado","motivo":"formato"}`, nada gravado;
+   - **limites por hora**, nesta ordem e cada um só conta se o anterior passou: apelido 120, origem 600, total 6000. Acima: `{"resultado":"recusado","motivo":"limite"}` e um contador `estouro:<tipo>` (sem apelido nem origem) para o alerta;
+   - **início**: projeto = o da pasta cadastrada (sem diferenciar maiúsculas), `(sem projeto)` ou `(outro)`; o nome da pasta recebida nunca é gravado. Início repetido com os mesmos ids enquanto a execução está rodando: `ignorado`. Início depois do fim (agente retomado): nova linha;
+   - **fim**: fecha a execução aberta mais recente com os mesmos ids, agente e apelido (rodando ou já "sem sinal") como `ok`, com fim e duração pelo relógio do servidor. **Fim sem início casado: `ignorado`, nenhuma linha criada** (decisão: um fim solto não diz quando começou e criaria linha sem duração confiável);
+   - rodando há mais de **3 horas** conta como `sem_sinal` em todas as consultas e é gravado assim no próximo aviso.
+
+Agentes (código = nome no plugin): `product-owner`, `ux-ui`, `arquiteto`, `dev-backend`, `dev-frontend`, `devops`, `qa-revisor`, `seguranca-lgpd`, `go-to-market`, `cientista-de-dados`.
+Apelido: letras sem acento, números, `.`, `_`, `-`, até 40, começa com letra ou número, sem espaço. Comparado sem diferença de maiúsculas e sem espaços nas pontas.
+
+### Guarda de 90 dias e contadores
+
+- Nenhuma consulta devolve linha com mais de 90 dias, mesmo que a guarda atrase.
+- A guarda (`time_agentes._guardar_atividade`) apaga as execuções com mais de 90 dias e soma, antes, em `execucoes_mensal` (mês de São Paulo, agente, situação, quantidade, duração). Compara datas, então recupera qualquer atraso. Roda sozinha no primeiro aviso de cada dia (`_guarda_do_dia`, marca `guarda` em `contadores`) e em cada recebimento de backlog (`_limpar`).
+- Contadores de limite: 2 dias. Contadores `estouro:*`: 7 dias (o alerta da tela olha 7 dias).
+- Opcional, se o projeto tiver o `pg_cron` ligado (não vem na migration: o esquema `cron` é do projeto inteiro):
+  ```sql
+  select cron.schedule('time_agentes_guarda', '17 3 * * *', 'select time_agentes._guardar_atividade()');
+  ```
+
+### Contrato das consultas (para a tela)
+
+Todas em `time_agentes_api`, chamadas pela tela com o login da pessoa. Porta: login, `aal2`, membro ativo com o autenticador preso e **`ve_atividade` ou administrador do painel**. Sem isso: `{"erro":"acesso_negado"}` (em `acessos`: `negado_atividade` quando só falta o papel; os demais motivos como antes). Parâmetro inválido de quem passou: `{"erro":"dados_invalidos"}` (em `acessos`: `negado_parametro`). Datas em ISO com o fuso de São Paulo. Duração em segundos.
+
+**`atividade_resumo(p_dias int default 30, p_atualizacao boolean default false)`** (aba Fluxo)
+- `p_dias`: 7, 30 ou 90. `p_atualizacao`: `true` na atualização automática (a cada 30 s). A conferência roda em toda chamada; com `true`, `acessos` ganha no máximo **uma linha por pessoa a cada 15 minutos** para essa visão (marcada com `filtros.atualizacao = true`). Recusa grava sempre.
+- Resposta:
+  ```json
+  {"periodo": {"dias": 30, "desde": "...", "ate": "..."}, "gerado_em": "...",
+   "agora": [{"agente": "arquiteto", "projeto": "proj-a", "projeto_nome": "Projeto A", "inicio": "..."}],
+   "agentes": [{"agente": "arquiteto", "execucoes": 3, "ok": 1, "falhou": 0, "interrompido": 0, "sem_sinal": 0,
+                "rodando": 2, "duracao_seg": 120, "com_duracao": 1, "duracao_ok_seg": 120, "ultima_inicio": "..."}],
+   "projetos": [{"projeto": "proj-a", "projeto_nome": "Projeto A", "execucoes": 3, "ok": 1, "nao_concluidas": 0,
+                 "rodando": 2, "duracao_seg": 120, "ultima_inicio": "..."}],
+   "projetos_90_dias": [{"projeto": "proj-a", "projeto_nome": "Projeto A"}],
+   "envio": {"primeiro_aviso_em": "...", "ultimo_aviso_em": "..."},
+   "alertas": {"limite": [{"tipo": "apelido", "vezes": 2, "primeira_em": "...", "ultima_em": "..."}],
+               "dias_sem_aviso": 0}}
+  ```
+- `agora`: só as rodando (menos de 3 h), da mais antiga para a mais nova, **sem apelido nem identificador**.
+- `agentes`: só os que tiveram execução no período, em ordem alfabética do código (a tela completa os dez). `duracao_seg` e `com_duracao`: só as terminadas (ok, falhou, interrompido). **`duracao_ok_seg`: só as concluídas com ok** (base da estimativa de horas; os fatores ficam na tela).
+- `projetos`: cadastrados por nome, depois `(outro)`, por último `(sem projeto)` (`projeto_nome` nulo nesses dois). `nao_concluidas` = falhou + interrompido + sem sinal.
+- `projetos_90_dias`: os projetos com execução nos 90 dias (para o filtro do Registro).
+- `alertas.limite`: estouros dos últimos 7 dias agrupados **só por tipo** (`apelido`, `origem`, `global`), nunca quem; horários por hora cheia. `alertas.dias_sem_aviso`: dias inteiros desde o último aviso (nulo se não há nenhum nos 90 dias).
+
+**`atividade_execucoes(p_dias int default 30, p_agente text, p_projeto text, p_situacoes text[], p_apelido text, p_cursor text, p_limite int default 100)`** (aba Registro)
+- Filtros: período (7/30/90), agente (código), projeto (id, `(outro)` ou `(sem projeto)`), situações (`rodando`, `ok`, `falhou`, `interrompido`, `sem_sinal`; a situação considerada é a efetiva), apelido exato (sem diferença de maiúsculas). `p_limite` 1 a 100.
+- Resposta: `{"execucoes": [{"agente", "projeto", "projeto_nome", "situacao", "inicio", "fim", "duracao_seg", "apelido"}], "tem_mais": true, "proximo": "c1a2b", "total": 230}`. Da mais nova para a mais antiga. `proximo` é opaco: devolver em `p_cursor` para a página seguinte; cursor de linha que já saiu devolve página vazia. **Com `p_apelido`, `total` não vem** (nada que conte por apelido). Nunca devolve os ids de sessão ou execução.
+- Em `acessos`: dias, agente, projeto, situações; o apelido só como `"apelido": true` e a página só como `"pagina": true`.
+- **Sem exportação nesta versão** (decisão do dono de 15/12/2026).
+
+**`atividade_mensal()`**: `{"meses": [{"mes": "2026-12", "parcial": true, "agente": "arquiteto", "execucoes": 5, "ok": 4, "nao_concluidas": 1, "duracao_seg": 600}]}`. Últimos 12 meses, por agente, do mais recente ao mais antigo; sem projeto nem apelido. Junta o detalhe (90 dias) e `execucoes_mensal`.
+
+**`meus_projetos()`** ganha `ve_atividade` (boolean, para todos os membros) e, só para quem vê a atividade, `atividade_alerta` (boolean: estouro de limite nos 7 dias ou 3 dias ou mais sem aviso).
+
+Administração (só administrador do painel; em `acessos` como as demais):
+- **`adm_atividade_apagar_apelido(p_apelido)`** (a pedido do titular): apaga todas as execuções do apelido (sem diferença de maiúsculas). Responde `{"ok": true}` se apagou alguma, `{"ok": false}` se não havia; nunca a quantidade. Apelido fora do formato: `dados_invalidos`. O apelido não fica em `acessos`. Os totais mensais (sem apelido) e os contadores não mudam.
+- **`adm_vitrine_atividade(p_ligada boolean)`**: liga ou desliga a atividade na vitrine pública (nasce desligada). `{"ok": true}`.
+- **`adm_projetos()`**: cada projeto ganha `pastas` (lista de nomes, em minúsculas).
+- **`adm_projeto_salvar(..., p_pastas text[] default null)`**: na mesma operação do cadastro. `null` não mexe nas pastas; lista (inclusive vazia) substitui todas as do projeto. Pastas em minúsculas, sem espaços nas pontas, vazias e repetidas ignoradas, até 20, cada uma `^[a-z0-9][a-z0-9._ -]{0,39}$`; fora disso, `dados_invalidos`. Pasta de outro projeto: `{"erro": "pasta_em_outro_projeto", "pasta": "...", "projeto": "<id>"}` e nada é salvo. A versão de 8 parâmetros saiu; chamada por nome (como a tela faz) continua funcionando.
+- `ve_atividade` de cada membro: pelo `adm_membro_incluir(email, ve_atividade, ...)` e lido em `adm_membros()` (já existiam).
+
+**Vitrine** (`vitrine()`, pública): com a atividade ligada, ganha `"atividade": {"agora": [{"agente", "rodando"}], "hoje": [{"agente", "execucoes"}]}`, só números por agente, sem pessoa, projeto nem horário. Desligada: a chave não vem.
+
+### Ligar o envio na máquina de uma pessoa
+
+1. O administrador passa à pessoa o endereço (`https://<ref>.supabase.co/functions/v1/ta-aviso`) e a chave de envio (o valor de `TA_AVISO_CHAVE`), por canal privado.
+2. A pessoa atualiza o plugin `time-de-produto` para a 1.4.0, abre `/plugin`, escolhe o plugin e preenche: "enviar avisos" ligado, endereço, chave, apelido. Precisa do `node` 18 ou mais novo.
+3. O administrador cadastra as pastas de cada projeto (`adm_projeto_salvar` com `p_pastas`) e liga `ve_atividade` para quem vai ver.
+4. Desligar: desmarcar "enviar avisos" (ou `TIME_DE_AGENTES_PAINEL=off` numa sessão). Pedido de exclusão: `adm_atividade_apagar_apelido`.
+
+Trocar a chave de envio (vazou ou alguém saiu): definir um `TA_AVISO_CHAVE` novo e passar às pessoas que continuam. A chave só permite mandar avisos, que os limites seguram.
+
 ## Regra para migrations futuras nestes schemas
 
 O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default privileges in schema` não tira esse padrão (é global). Toda migration que criar função em `time_agentes` ou `time_agentes_api` termina com `select time_agentes._fechar();` e repete as liberações (`grant execute ...`) que quiser manter. O teste `10_portas_fechadas` varre as funções e falha se sobrar porta aberta.
@@ -102,7 +193,7 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
 1. Condições do parecer que não são código: C3/N5 (organização, administradores com duas etapas, região, DPA), N7 (aceite escrito do risco R4), verificação em duas etapas (TOTP) habilitada no Auth do projeto.
 2. Criar o repositório e mover o código para lá (feito em 15/12/2026).
 3. Rodar `time_agentes/conferir_labdame.sql` no projeto (só leitura) e conferir o esperado de cada bloco.
-4. Aplicar as migrations `a`, `b`, `c` e `d`, em ordem, no SQL Editor (papel `postgres`), com o "ok" do dono do painel.
+4. Aplicar as migrations `a`, `b`, `c`, `d` e `e`, em ordem, no SQL Editor (papel `postgres`), com o "ok" do dono do painel.
 5. Incluir `time_agentes_api` em Settings > API > Exposed schemas. `time_agentes` **não** entra.
 6. `insert into time_agentes.config values ('aud', 'https://<ref>.supabase.co/functions/v1/ta-backlog');`
 7. Publicar a função pelo nome (`supabase functions deploy ta-backlog`) e definir o segredo `TA_BACKLOG_AUD` com o mesmo endereço. A função usa `SUPABASE_SERVICE_ROLE_KEY`; se o projeto só tiver as chaves novas (`sb_secret_`), conferir se essa variável já traz a chave nova; senão, ajustar o `index.ts` para ler a variável onde ela estiver.
@@ -115,3 +206,9 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
    O segundo administrador e os leitores entram pela função `adm_membro_incluir` e são ativados por `adm_membro_ativar` depois de entrarem no painel (prova de presença de 30 minutos), e o administrador confere o nome e a data do autenticador devolvidos. (Até a migration `c` o autenticador tinha de ter sido cadastrado há no máximo 15 minutos; o limite caiu por decisão de 15/12/2026.)
 9. Cadastrar cada projeto (`adm_projeto_salvar`) com os ids numéricos do repositório e do dono e o ramo oficial; copiar o leitor e instalar o workflow no repositório; definir a variável `TA_DONO_DO_BACKLOG`.
 10. Rodar o teste de portas fechadas contra o projeto, só leitura, com a chave pública.
+11. Fase 2 (atividade): criar os dois segredos da função **pelo dono**, nunca em arquivo:
+    ```bash
+    supabase secrets set TA_AVISO_CHAVE=<valor aleatório, 32 caracteres ou mais> TA_AVISO_SAL=<outro valor aleatório, 32 ou mais>
+    ```
+    (por exemplo `openssl rand -base64 36` para cada um; os dois diferentes). Depois publicar a função **pelo nome**: `supabase functions deploy ta-aviso` (o `config.toml` já traz `verify_jwt = false` para ela). Sem os segredos, a função responde `erro` e não grava nada.
+12. Opcional: agendar a guarda de 90 dias no `pg_cron` (ver "Guarda de 90 dias").
