@@ -24,7 +24,7 @@ const CODIGO = '123456';
 
 const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 
-// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha }
+// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | promessa | {__status, body} }, refreshFalha }
 async function montar(page, cenario) {
   const est = {
     fatores: (cenario.fatores || []).map(f => Object.assign({ factor_type: 'totp', created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, f)),
@@ -96,7 +96,9 @@ async function montar(page, cenario) {
       est.chamadas.push({ nome, args: corpo, perfil: req.headers()['content-profile'] });
       const h = cenario.rpc && cenario.rpc[nome];
       if (!h) return json(route, 404, { code: 'PGRST202', message: 'nao simulado' });
-      const r = typeof h === 'function' ? h(corpo, est) : h;
+      // a resposta pode ser uma promessa (para o estado "carregando" e respostas fora de ordem)
+      const r = await (typeof h === 'function' ? h(corpo, est) : h);
+      if (page.isClosed()) return;
       if (r && r.__status) return json(route, r.__status, r.body);
       return json(route, 200, r);
     }

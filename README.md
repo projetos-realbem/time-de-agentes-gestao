@@ -6,8 +6,19 @@ Backlog central dos projetos (fase 1) e, depois, a atividade dos agentes (fase 2
 - Migrations: `supabase/migrations/`; função de recebimento da cópia do backlog: `supabase/functions/ta-backlog/`
 - Leitor do `docs/backlog.md` (copiado em cada repositório de projeto): `time_agentes/leitor/`
 - Testes de banco: `supabase/tests/time_agentes/rodar.sh` (Docker local)
-- Página de gestão (backlog central, fase 1): `docs/`, publicada pelo GitHub Pages a partir da pasta `docs/` da `main` em https://projetos-realbem.github.io/time-de-agentes-gestao/ (só depois do gate de segurança da tela, G7)
+- Página de gestão (backlog central, fase 1; atividade dos agentes, fase 2): `docs/`, publicada pelo GitHub Pages a partir da pasta `docs/` da `main` em https://projetos-realbem.github.io/time-de-agentes-gestao/ (só depois do gate de segurança da tela, G7)
 - Testes de tela da página: `testes-tela/` (`npm ci && npx playwright test`; usa o Chrome instalado; o Supabase é simulado e nada sai para a rede)
+
+## Página de gestão: atividade dos agentes (fase 2)
+
+Para quem tem o papel "Gestor da ferramenta" (`ve_atividade`) e para o administrador do painel, a visão geral ganha as abas **Backlog · Fluxo · Registro**. Para os demais nada muda: as abas não aparecem e `#/fluxo` e `#/registro` levam à visão geral. Quem não tem projeto, só o papel de gestor, abre direto no Fluxo.
+
+- **Fluxo:** quem está rodando agora, os dez agentes em cartões na ordem do fluxo de trabalho (o cartão leva ao Registro filtrado pelo agente), números por projeto, alertas de envio (limite de volume, dias sem aviso) e totais por mês (só ao clicar). Atualiza sozinho a cada 30 segundos enquanto a aba está aberta e visível (`atividade_resumo` com `p_atualizacao = true`); para com a aba do navegador escondida e ao sair do Fluxo. O botão "Atualizar" e a troca de período consultam na hora.
+- **Horas de uma squad humana (estimativa):** duração das execuções concluídas × fator do papel (Product Owner 22, QA 31, Dev Backend 36, Dev Frontend 52, Segurança/LGPD 60, Arquiteto 63, DevOps 75, UX/UI 80, Go-to-market 115; Cientista de dados sem fator, fora da soma). Estimativa, não medição; serve para dimensionar o uso da ferramenta, não para avaliar pessoas. Os fatores ficam em `AGENTES` no `docs/app.js`. Nunca é calculada por apelido.
+- **Registro:** cada execução, da mais recente para a mais antiga, 100 por vez ("Mostrar mais 100"), com filtros de período, agente, projeto, situação e apelido. O apelido é digitado e comparado exato (sem diferença de maiúsculas); com ele, a página não mostra nenhuma contagem. O administrador apaga as execuções de um apelido, a pedido do titular, redigitando o apelido. Não há exportação.
+- **Nenhuma visão por pessoa:** nenhum total, taxa, ordenação ou gráfico por apelido. O apelido só aparece na coluna "Apelido" do Registro e no campo de filtro; nunca no endereço, no título da aba ou no console. Aviso fixo nas duas abas: os registros vêm das máquinas sem prova de autoria.
+- **Administração:** papel "Gestor da ferramenta" nos papéis do membro (com confirmação ao ligar), "Pastas do projeto" no cadastro do projeto (uma por linha; uma pasta só pode estar em um projeto) e o liga/desliga da atividade na vitrine pública em "Projetos e vitrine".
+- Sem nenhuma execução ainda, as abas explicam como ligar o envio e apontam para a seção "Painel de atividade" do README do plugin `time-de-produto`.
 
 ## Página de gestão: regras que não mudam sem o agente de Segurança
 
