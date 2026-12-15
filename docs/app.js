@@ -479,10 +479,10 @@
     const criado = new Date();
     let nome = nomeAutenticador(criado, false);
     let r;
-    try { r = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: nome }); } catch (e) { r = { error: e }; }
+    try { r = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: nome, issuer: 'Time de agentes Realbem' }); } catch (e) { r = { error: e }; }
     if (r.error && /name|conflict|exist/i.test(String(r.error.code || '') + ' ' + String(r.error.message || ''))) {
       nome = nomeAutenticador(criado, true);
-      try { r = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: nome }); } catch (e) { r = { error: e }; }
+      try { r = await sb.auth.mfa.enroll({ factorType: 'totp', friendlyName: nome, issuer: 'Time de agentes Realbem' }); } catch (e) { r = { error: e }; }
     }
     if (r.error || !r.data || !r.data.totp) {
       console.warn('[ta-gestao] cadastro', r.error && (r.error.code || r.error.status));
