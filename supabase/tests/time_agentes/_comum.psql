@@ -118,12 +118,13 @@ insert into time_agentes.config(chave, valor) values ('aud', 'https://exemplo.su
 insert into time_agentes.projetos(id, nome, repositorio_id, repositorio_dono_id, ramo) values
  ('proj-a', 'Projeto A', 1001, 2001, 'main'),
  ('proj-b', 'Projeto B', 1002, 2001, 'oficial');
-insert into time_agentes.membros(user_id, fator_id, admin_painel, ativo) values
- ('a0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', true, true),
- ('a0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000002', true, true),
- ('a0000000-0000-0000-0000-000000000003', 'f0000000-0000-0000-0000-000000000003', false, true),
- ('a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000004', false, true),
- ('a0000000-0000-0000-0000-000000000005', 'f0000000-0000-0000-0000-000000000005', false, true);
+-- já ativados (ativado_em preenchido), como os membros reais ativos
+insert into time_agentes.membros(user_id, fator_id, admin_painel, ativo, ativado_em) values
+ ('a0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', true, true, now() - interval '2 days'),
+ ('a0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000002', true, true, now() - interval '2 days'),
+ ('a0000000-0000-0000-0000-000000000003', 'f0000000-0000-0000-0000-000000000003', false, true, now() - interval '2 days'),
+ ('a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000004', false, true, now() - interval '2 days'),
+ ('a0000000-0000-0000-0000-000000000005', 'f0000000-0000-0000-0000-000000000005', false, true, now() - interval '2 days');
 insert into time_agentes.membro_projeto(user_id, projeto_id, ve_seguranca) values
  ('a0000000-0000-0000-0000-000000000003', 'proj-a', false),
  ('a0000000-0000-0000-0000-000000000004', 'proj-a', true),

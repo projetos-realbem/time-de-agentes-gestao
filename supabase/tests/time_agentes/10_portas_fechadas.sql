@@ -113,7 +113,8 @@ insert into _internas values
  ('_limpar', 'select time_agentes._limpar()::text'),
  ('_fechar', 'select time_agentes._fechar()::text'),
  ('_normalizar_item', 'select time_agentes._normalizar_item(''{}'')::text'),
- ('_alerta_autenticador', 'select time_agentes._alerta_autenticador()::text');
+ ('_alerta_autenticador', 'select time_agentes._alerta_autenticador()::text'),
+ ('_porta', 'select time_agentes._porta(''x'', ''{}'', null, false, false, null)::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------
