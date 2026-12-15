@@ -119,3 +119,57 @@ insert into _chk(teste, obtido, esperado) values
                  (select fator_id::text from time_agentes.membros where user_id = 'a0000000-0000-0000-0000-000000000003'),
                  (select (r ? 'itens')::text from _r where caso = 'volta')),
   'celular novo/f0000000-0000-0000-0000-0000000000a3/true');
+
+-- ---------- revisão do QA da c: só membro já ativado; recusa registrada como recusa ----------
+insert into auth.users(id, email) values ('a0000000-0000-0000-0000-000000000008', 'incluido@teste.invalid');
+insert into auth.mfa_factors(id, user_id, friendly_name, factor_type, status)
+values ('f0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000008', 'autenticador', 'totp', 'verified');
+insert into auth.sessions(id, user_id, aal, factor_id)
+values ('50000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000008', 'aal2', 'f0000000-0000-0000-0000-000000000008');
+create temp table _foto8 as select pg_temp.auth_de('a0000000-0000-0000-0000-000000000008') auth;
+grant select on _foto8 to public;
+select pg_temp.como('a0000000-0000-0000-0000-000000000001');
+insert into _r select 'q_incluir', time_agentes_api.adm_membro_incluir('incluido@teste.invalid');
+insert into _r select 'q_reset_incluido', time_agentes_api.adm_membro_resetar_autenticador('a0000000-0000-0000-0000-000000000008');
+insert into _r select 'q_incluir_sem_login', time_agentes_api.adm_membro_incluir('ninguem@teste.invalid');
+insert into _r select 'q_desativar_si', time_agentes_api.adm_membro_desativar('a0000000-0000-0000-0000-000000000001');
+select pg_temp.dono();
+create temp table _apos8 as select pg_temp.auth_de('a0000000-0000-0000-0000-000000000008') auth;
+insert into auth.mfa_factors(id, user_id, friendly_name, factor_type, status)
+values ('f0000000-0000-0000-0000-0000000000a8', 'a0000000-0000-0000-0000-000000000008', 'outro', 'totp', 'verified');
+select pg_temp.como('a0000000-0000-0000-0000-000000000001');
+insert into _r select 'q_ativar_incluido_2', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000008');
+select pg_temp.dono();
+delete from auth.mfa_factors where id = 'f0000000-0000-0000-0000-0000000000a8';
+select pg_temp.como('a0000000-0000-0000-0000-000000000001');
+insert into _r select 'q_ativar_incluido', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000008');
+insert into _r select 'q_reset_ativado', time_agentes_api.adm_membro_resetar_autenticador('a0000000-0000-0000-0000-000000000008');
+select pg_temp.dono();
+insert into _chk(teste, obtido, esperado) values
+ ('QA-c: incluído e nunca ativado não pode ser resetado; autenticador e sessão intactos',
+  concat_ws('/', (select r->>'ok' from _r where caso = 'q_incluir'), (select r->>'erro' from _r where caso = 'q_reset_incluido'),
+    (select (f.auth = d.auth)::text from _foto8 f, _apos8 d)), 'true/membro_nunca_ativado/true'),
+ ('QA-c: depois de ativado, o mesmo login pode ser resetado',
+  concat_ws('/', (select r->>'ok' from _r where caso = 'q_ativar_incluido'), (select r->>'ok' from _r where caso = 'q_reset_ativado'),
+    pg_temp.auth_de('a0000000-0000-0000-0000-000000000008')), 'true/true/0/0/0/0'),
+ ('QA-c: recusas depois da porta ficam como negado_parametro com o motivo, nunca ok',
+  (select string_agg(visao || ':' || resultado || ':' || (filtros->>'motivo'), ',' order by id) from time_agentes.acessos
+    where user_id = 'a0000000-0000-0000-0000-000000000001' and resultado <> 'ok'),
+  'adm_membro_resetar_autenticador:negado_parametro:nao_permitido,adm_membro_resetar_autenticador:negado_parametro:nao_permitido,'
+  || 'adm_membro_resetar_autenticador:negado_parametro:nao_e_membro,adm_membro_resetar_autenticador:negado_parametro:nao_e_membro,'
+  || 'adm_membro_resetar_autenticador:negado_parametro:nao_e_membro,'
+  || 'adm_membro_resetar_autenticador:negado_parametro:membro_nunca_ativado,adm_membro_incluir:negado_parametro:login_nao_encontrado,'
+  || 'adm_membro_desativar:negado_parametro:nao_permitido,adm_membro_ativar:negado_parametro:precisa_de_exatamente_um_autenticador'),
+ ('QA-c: as respostas dessas recusas não mudaram para o administrador',
+  (select string_agg(r->>'erro', ',' order by caso) from _r
+    where caso in ('q_desativar_si', 'q_incluir_sem_login', 'q_ativar_incluido_2')),
+  'precisa_de_exatamente_um_autenticador,nao_permitido,login_nao_encontrado'),
+ ('QA-c: inclusão registra o alvo pelo user_id, nunca o e-mail; sem login, alvo nulo',
+  (select string_agg(filtros::text, '|' order by id) from time_agentes.acessos where visao = 'adm_membro_incluir'),
+  '{"alvo": "a0000000-0000-0000-0000-000000000008"}|{"alvo": null, "motivo": "login_nao_encontrado"}'),
+ ('QA-c: nenhum registro de acessos guarda e-mail',
+  (select count(*)::text from time_agentes.acessos where filtros::text ~ '@'), '0'),
+ ('QA-c: chamadas aceitas continuam ok',
+  (select string_agg(distinct resultado, ',') from time_agentes.acessos
+    where user_id = 'a0000000-0000-0000-0000-000000000001' and visao in ('adm_membro_incluir', 'adm_membro_ativar')
+      and filtros->>'motivo' is null), 'ok');

@@ -12,8 +12,14 @@
 --                       autenticador (gate OWASP, B10), sem as duas chamadas
 --                       extras a adm_membros/adm_acessos (e sem as duas linhas
 --                       extras em acessos que elas gravariam).
---   4. adm_membro_ativar()  sem o limite de 15 minutos (decisão de 15/12/2026).
---   5. adm_membro_resetar_autenticador()  nova: celular perdido.
+--   4. _porta()         a porta de _gate com recusa depois da identidade:
+--                       recusa da função (nao_e_membro, nao_permitido...) fica
+--                       em acessos como negado_parametro, não como ok.
+--   5. adm_membro_ativar()  sem o limite de 15 minutos (decisão de 15/12/2026);
+--                       trava a linha do membro antes de ler os fatores.
+--   6. adm_membro_resetar_autenticador()  nova: celular perdido; só membro
+--                       já ativado alguma vez; trava a linha do membro.
+--   7. adm_membro_incluir() e adm_membro_desativar()  alvo e recusa no registro.
 -- Mexe em dados só quando chamada (item 5 apaga fatores e sessões do Auth
 -- de um membro); a migration em si não muda dado nenhum.
 -- Mesmo padrão das anteriores: SECURITY DEFINER, search_path vazio, porta
@@ -119,26 +125,136 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- 4. Ativação sem o limite de 15 minutos (decisão do dono do painel em
--- 15/12/2026: o autenticador basta). Igual à 20261215b sem a recusa por
--- idade do autenticador. A resposta traz o nome do autenticador e quando foi
--- cadastrado, para o administrador conferir com a pessoa na frente dele.
+-- 4. Porta com recusa depois da identidade (revisão do QA da c). Mesma
+-- conferência de _gate (b), com um parâmetro a mais: p_recusa. A função de
+-- administração confere o alvo ANTES da porta e passa o motivo; se a
+-- identidade passar e houver motivo, o registro em acessos sai como
+-- negado_parametro (com o motivo nos filtros), não como ok.
+-- Devolve o user_id quando a IDENTIDADE passou (com ou sem p_recusa): quem
+-- chama decide entre acesso_negado (nulo) e o erro do motivo.
+-- _gate continua com a mesma assinatura e o mesmo efeito, chamando esta.
+-- ---------------------------------------------------------------------
+create or replace function time_agentes._porta(p_visao text, p_filtros jsonb, p_projeto text, p_admin boolean,
+  p_exportou boolean, p_recusa text)
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_uid uuid := auth.uid();
+  v_jwt jsonb := coalesce(auth.jwt(), '{}'::jsonb);
+  v_sid text := v_jwt->>'session_id';
+  v_filtros jsonb := coalesce(p_filtros, '{}'::jsonb);
+  m time_agentes.membros%rowtype;
+  v_res text;
+  v_qtd int;
+  v_fator uuid;
+  v_totp boolean;
+  v_sessao_fator uuid;
+  v_sessao_achada boolean := false;
+begin
+  if v_uid is null then
+    v_res := 'negado_sem_login';
+  else
+    select * into m from time_agentes.membros where user_id = v_uid;
+    if not found then
+      v_res := 'negado_membro';
+    elsif coalesce(v_jwt->>'aal', '') <> 'aal2' then
+      v_res := 'negado_aal';
+    elsif not m.ativo or not exists (select 1 from auth.users u where u.id = v_uid and u.deleted_at is null
+                                         and (u.banned_until is null or u.banned_until <= now())) then
+      v_res := 'negado_inativo';
+    else
+      select count(*), (array_agg(f.id))[1], coalesce(bool_and(f.factor_type::text = 'totp'), false)
+        into v_qtd, v_fator, v_totp
+        from auth.mfa_factors f
+       where f.user_id = v_uid and f.status::text = 'verified';
+      if v_sid ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+        select true, s.factor_id into v_sessao_achada, v_sessao_fator
+          from auth.sessions s
+         where s.id = v_sid::uuid and s.user_id = v_uid and s.aal::text = 'aal2'
+           and (s.not_after is null or s.not_after > now());
+      end if;
+      if v_qtd <> 1 or not v_totp or v_fator is distinct from m.fator_id
+         or (coalesce(v_sessao_achada, false) and v_sessao_fator is distinct from m.fator_id) then
+        update time_agentes.membros
+           set ativo = false, suspenso_em = now(), motivo_suspensao = 'fator'
+         where user_id = v_uid;
+        v_res := 'negado_fator';
+      elsif not coalesce(v_sessao_achada, false) then
+        -- sessão encerrada ou que não passou pelo segundo fator: nega sem suspender
+        v_res := 'negado_aal';
+      elsif p_admin and not m.admin_painel then
+        v_res := 'negado_admin';
+      elsif p_projeto is not null and not (
+              (m.admin_painel and exists (select 1 from time_agentes.projetos p where p.id = p_projeto))
+           or exists (select 1 from time_agentes.membro_projeto mp join time_agentes.projetos p on p.id = mp.projeto_id
+                       where mp.user_id = v_uid and mp.projeto_id = p_projeto and p.ativo)) then
+        v_res := 'negado_projeto';
+      elsif p_recusa is not null then
+        -- identidade ok, pedido recusado pela própria função
+        v_res := 'negado_parametro';
+        v_filtros := v_filtros || jsonb_build_object('motivo',
+                       case when p_recusa ~ '^[a-z_]{1,60}$' then p_recusa else 'outro' end);
+      else
+        v_res := 'ok';
+      end if;
+    end if;
+  end if;
+  -- Quem não é membro (ou não tem login) soma numa linha por login a cada 10
+  -- minutos: chamadas repetidas não enchem a tabela (gate, M1).
+  if v_res in ('negado_membro', 'negado_sem_login') then
+    update time_agentes.acessos a set quantidade = a.quantidade + 1, ultima_em = now()
+     where a.id = (select x.id from time_agentes.acessos x
+                    where x.user_id is not distinct from v_uid and x.resultado = v_res
+                      and x.em > now() - interval '10 minutes'
+                    order by x.em desc limit 1);
+    if found then return null; end if;
+  end if;
+  insert into time_agentes.acessos(user_id, visao, filtros, exportou, resultado)
+  values (v_uid, p_visao,
+          case when length(v_filtros::text) <= 500 then v_filtros else '{"truncado":true}'::jsonb end,
+          coalesce(p_exportou, false), v_res);
+  return case when v_res in ('ok', 'negado_parametro') then v_uid end;
+end $$;
+
+-- _gate (b): mesma assinatura e mesmo efeito; agora só chama a porta.
+create or replace function time_agentes._gate(p_visao text, p_filtros jsonb default '{}'::jsonb,
+  p_projeto text default null, p_admin boolean default false, p_exportou boolean default false)
+returns uuid language sql volatile security definer set search_path = '' as $$
+  select time_agentes._porta(p_visao, p_filtros, p_projeto, p_admin, p_exportou, null)
+$$;
+
+-- ---------------------------------------------------------------------
+-- 5. Ativação sem o limite de 15 minutos (decisão do dono do painel em
+-- 15/12/2026: o autenticador basta). A resposta traz o nome do autenticador
+-- e quando foi cadastrado, para o administrador conferir com a pessoa.
+-- Corrida com o reset (QA): a linha do membro é travada (for update) antes
+-- de ler os fatores; um reset em andamento termina antes, e a leitura
+-- seguinte já não vê o fator apagado.
 -- ---------------------------------------------------------------------
 create or replace function time_agentes_api.adm_membro_ativar(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare v_adm uuid; v_qtd int; v_fator uuid; v_totp boolean; v_criado timestamptz; v_nome text;
+declare v_eu uuid := auth.uid(); v_adm uuid; v_recusa text;
+        v_qtd int; v_fator uuid; v_totp boolean; v_criado timestamptz; v_nome text;
 begin
-  v_adm := time_agentes._gate('adm_membro_ativar', jsonb_build_object('alvo', p_user), null, true);
-  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
-  if p_user is null or p_user = v_adm then return '{"erro":"nao_permitido"}'::jsonb; end if;
-  if not exists (select 1 from time_agentes.membros where user_id = p_user) then
-    return '{"erro":"nao_e_membro"}'::jsonb;
+  -- conferência do alvo antes da porta, só para o registro (decisão vem depois da trava)
+  if p_user is null or p_user = v_eu then
+    v_recusa := 'nao_permitido';
+  elsif not exists (select 1 from time_agentes.membros where user_id = p_user) then
+    v_recusa := 'nao_e_membro';
+  elsif (select count(*) <> 1 or not coalesce(bool_and(f.factor_type::text = 'totp'), false)
+           from auth.mfa_factors f where f.user_id = p_user and f.status::text = 'verified') then
+    v_recusa := 'precisa_de_exatamente_um_autenticador';
   end if;
+  v_adm := time_agentes._porta('adm_membro_ativar', jsonb_build_object('alvo', p_user), null, true, false, v_recusa);
+  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
+  if v_recusa is not null then return jsonb_build_object('erro', v_recusa); end if;
+  perform 1 from time_agentes.membros where user_id = p_user for update;
+  if not found then return '{"erro":"nao_e_membro"}'::jsonb; end if;
   select count(*), (array_agg(f.id))[1], coalesce(bool_and(f.factor_type::text = 'totp'), false),
          (array_agg(f.created_at))[1], (array_agg(f.friendly_name))[1]
     into v_qtd, v_fator, v_totp, v_criado, v_nome
     from auth.mfa_factors f where f.user_id = p_user and f.status::text = 'verified';
   if v_qtd <> 1 or not v_totp then
+    -- só numa corrida (o fator mudou entre a conferência e a trava)
     return '{"erro":"precisa_de_exatamente_um_autenticador"}'::jsonb;
   end if;
   update time_agentes.membros
@@ -149,23 +265,31 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------------
--- 5. Celular perdido: o administrador do painel apaga os autenticadores de
--- um MEMBRO (nunca o dele mesmo, nunca de login que não é membro do painel:
--- o cadastro de logins é do projeto inteiro e o Lab Dame usa os mesmos),
--- encerra as sessões dele e o deixa suspenso até nova ativação presencial.
--- O registro fica em acessos (visão adm_membro_resetar_autenticador, com o
--- alvo nos filtros), pela porta.
+-- 6. Celular perdido: o administrador do painel apaga os autenticadores de
+-- um membro JÁ ATIVADO ALGUMA VEZ (ativado_em preenchido): nunca o dele
+-- mesmo, nunca de login que não é membro nem de quem só foi incluído (o
+-- cadastro de logins é do projeto inteiro; sem esta regra, incluir + resetar
+-- apagaria o autenticador de qualquer login do Lab Dame). Encerra as sessões
+-- e deixa o membro suspenso até nova ativação presencial. Trava a linha do
+-- membro antes de mexer (corrida com a ativação).
 -- ---------------------------------------------------------------------
 create or replace function time_agentes_api.adm_membro_resetar_autenticador(p_user uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $$
-declare v_adm uuid; v_fatores int; v_sessoes int;
+declare v_eu uuid := auth.uid(); v_adm uuid; v_recusa text; v_fatores int; v_sessoes int;
 begin
-  v_adm := time_agentes._gate('adm_membro_resetar_autenticador', jsonb_build_object('alvo', p_user), null, true);
-  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
-  if p_user is null or p_user = v_adm then return '{"erro":"nao_permitido"}'::jsonb; end if;
-  if not exists (select 1 from time_agentes.membros where user_id = p_user) then
-    return '{"erro":"nao_e_membro"}'::jsonb;
+  if p_user is null or p_user = v_eu then
+    v_recusa := 'nao_permitido';
+  elsif not exists (select 1 from time_agentes.membros where user_id = p_user) then
+    v_recusa := 'nao_e_membro';
+  elsif not exists (select 1 from time_agentes.membros where user_id = p_user and ativado_em is not null) then
+    v_recusa := 'membro_nunca_ativado';
   end if;
+  v_adm := time_agentes._porta('adm_membro_resetar_autenticador', jsonb_build_object('alvo', p_user), null, true,
+                               false, v_recusa);
+  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
+  if v_recusa is not null then return jsonb_build_object('erro', v_recusa); end if;
+  perform 1 from time_agentes.membros where user_id = p_user and ativado_em is not null for update;
+  if not found then return '{"erro":"nao_e_membro"}'::jsonb; end if;
   -- suspende antes de apagar: se algo abaixo falhar, a função inteira desfaz
   update time_agentes.membros
      set ativo = false, fator_id = null, suspenso_em = now(), motivo_suspensao = 'manual'
@@ -177,6 +301,39 @@ begin
   delete from auth.sessions s where s.user_id = p_user;
   get diagnostics v_sessoes = row_count;
   return jsonb_build_object('ok', true, 'autenticadores_apagados', v_fatores, 'sessoes_encerradas', v_sessoes);
+end $$;
+
+-- ---------------------------------------------------------------------
+-- 7. Inclusão e desativação (b) com o alvo no registro e a recusa
+-- registrada como recusa. Inclusão: o alvo vai pelo user_id, nunca pelo
+-- e-mail; e-mail sem login fica como negado_parametro sem alvo.
+-- ---------------------------------------------------------------------
+create or replace function time_agentes_api.adm_membro_incluir(p_email text, p_ve_atividade boolean default false,
+  p_admin_painel boolean default false)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_adm uuid; v_alvo uuid; v_recusa text;
+begin
+  select u.id into v_alvo from auth.users u where lower(u.email) = lower(btrim(p_email)) and u.deleted_at is null;
+  if v_alvo is null then v_recusa := 'login_nao_encontrado'; end if;
+  v_adm := time_agentes._porta('adm_membro_incluir', jsonb_build_object('alvo', v_alvo), null, true, false, v_recusa);
+  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
+  if v_recusa is not null then return jsonb_build_object('erro', v_recusa); end if;
+  insert into time_agentes.membros(user_id, ve_atividade, admin_painel, ativo, incluido_por)
+  values (v_alvo, coalesce(p_ve_atividade, false), coalesce(p_admin_painel, false), false, v_adm)
+  on conflict (user_id) do update set ve_atividade = excluded.ve_atividade, admin_painel = excluded.admin_painel;
+  return jsonb_build_object('ok', true, 'user_id', v_alvo);
+end $$;
+
+create or replace function time_agentes_api.adm_membro_desativar(p_user uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare v_adm uuid; v_recusa text;
+begin
+  if p_user is null or p_user = auth.uid() then v_recusa := 'nao_permitido'; end if;
+  v_adm := time_agentes._porta('adm_membro_desativar', jsonb_build_object('alvo', p_user), null, true, false, v_recusa);
+  if v_adm is null then return '{"erro":"acesso_negado"}'::jsonb; end if;
+  if v_recusa is not null then return jsonb_build_object('erro', v_recusa); end if;
+  update time_agentes.membros set ativo = false, suspenso_em = now(), motivo_suspensao = 'manual' where user_id = p_user;
+  return jsonb_build_object('ok', found);
 end $$;
 
 -- ---------------------------------------------------------------------
