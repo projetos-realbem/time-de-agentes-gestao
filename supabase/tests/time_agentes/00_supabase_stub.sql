@@ -17,6 +17,12 @@ create table auth.mfa_factors (id uuid primary key default gen_random_uuid(), us
   factor_type text, status text, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
 create table auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid not null, aal text,
   factor_id uuid, not_after timestamptz, created_at timestamptz default now());
+-- como no Supabase: o desafio cai junto com o fator; o refresh token cai junto
+-- com a sessão (session_id pode faltar em tokens antigos; user_id é texto)
+create table auth.mfa_challenges (id uuid primary key default gen_random_uuid(),
+  factor_id uuid not null references auth.mfa_factors(id) on delete cascade, created_at timestamptz not null default now());
+create table auth.refresh_tokens (id bigserial primary key, token text, user_id varchar(255), revoked boolean,
+  session_id uuid references auth.sessions(id) on delete cascade, created_at timestamptz default now());
 create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims', true), ''), '{}')::jsonb $$;
 create function auth.uid() returns uuid language sql stable as $$ select nullif(auth.jwt()->>'sub', '')::uuid $$;
 create function auth.role() returns text language sql stable as $$ select auth.jwt()->>'role' $$;

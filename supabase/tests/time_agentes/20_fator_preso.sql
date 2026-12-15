@@ -89,26 +89,22 @@ insert into _chk(teste, obtido, esperado) values
  ('ativação presencial com um autenticador: ok', (select r->>'ok' from _r where caso = 'ativar_ok'), 'true'),
  ('depois da ativação, o leitor volta a ler', (select (r ? 'itens')::text from _r where caso = 'depois_ativar'), 'true');
 
--- ---------- ativação presencial: fator cadastrado há mais de 15 minutos (gate, B5) ----------
--- Quem trocou a senha antes da ativação pode ter cadastrado o autenticador dele
--- há horas; a ativação só aceita o cadastrado na frente do administrador.
+-- ---------- ativação sem limite de idade do autenticador (decisão de 15/12/2026) ----------
+-- O limite de 15 minutos (gate, B5) caiu: o autenticador basta. A resposta
+-- mostra nome e data do autenticador para o administrador conferir.
 update time_agentes.membros set ativo = false, suspenso_em = now(), motivo_suspensao = 'manual'
  where user_id = 'a0000000-0000-0000-0000-000000000005';
-update auth.mfa_factors set created_at = now() - interval '16 minutes' where id = 'f0000000-0000-0000-0000-000000000005';
+update auth.mfa_factors set created_at = now() - interval '3 days' where id = 'f0000000-0000-0000-0000-000000000005';
 select pg_temp.como('a0000000-0000-0000-0000-000000000001');
 insert into _r select 'ativar_antigo', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000005');
 select pg_temp.dono();
-update auth.mfa_factors set created_at = now() - interval '14 minutes' where id = 'f0000000-0000-0000-0000-000000000005';
-select pg_temp.como('a0000000-0000-0000-0000-000000000001');
-insert into _r select 'ativar_recente', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000005');
-select pg_temp.dono();
 insert into _chk(teste, obtido, esperado) values
- ('ativação recusada com autenticador cadastrado há 16 minutos (e mostra nome e data ao administrador)',
-  (select concat_ws('/', r->>'erro', r ? 'autenticador', r ? 'cadastrado_em') from _r where caso = 'ativar_antigo'),
-  'autenticador_cadastrado_ha_mais_de_15_minutos/t/t'),
- ('ativação aceita com autenticador cadastrado há 14 minutos',
-  (select concat_ws('/', r->>'ok', (select ativo from time_agentes.membros where user_id = 'a0000000-0000-0000-0000-000000000005'))
-     from _r where caso = 'ativar_recente'), 'true/t');
+ ('ativação aceita com autenticador cadastrado há 3 dias, mostrando nome e data dele',
+  (select concat_ws('/', r->>'ok', r->>'autenticador', (r->>'cadastrado_em')::timestamptz = now() - interval '3 days',
+                    (select concat_ws(',', ativo, fator_id) from time_agentes.membros
+                      where user_id = 'a0000000-0000-0000-0000-000000000005'))
+     from _r where caso = 'ativar_antigo'),
+  'true/autenticador/t/t,f0000000-0000-0000-0000-000000000005');
 
 -- ---------- sessão antiga, do fator guardado, ainda aberta depois da troca do fator ----------
 -- A sessão confere com o fator guardado; quem denuncia a troca é a lista de fatores.

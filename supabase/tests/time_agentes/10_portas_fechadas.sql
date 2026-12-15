@@ -42,7 +42,8 @@ insert into _chk(teste, obtido, esperado) values
     where p.pronamespace = 'time_agentes_api'::regnamespace
       and a.grantee in ('anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)),
   'adm_acessos:authenticated,adm_membro_ativar:authenticated,adm_membro_desativar:authenticated,'
-  || 'adm_membro_incluir:authenticated,adm_membro_projeto:authenticated,adm_membros:authenticated,'
+  || 'adm_membro_incluir:authenticated,adm_membro_projeto:authenticated,adm_membro_resetar_autenticador:authenticated,'
+  || 'adm_membros:authenticated,'
   || 'adm_projeto_salvar:authenticated,adm_projetos:authenticated,adm_vitrine:authenticated,backlog:authenticated,historico_item:authenticated,'
   || 'meus_projetos:authenticated,receber_backlog:service_role,sincronizacoes:authenticated,'
   || 'vitrine:anon,vitrine:authenticated'),
@@ -80,7 +81,7 @@ grant execute on function time_agentes_api.meus_projetos(), time_agentes_api.bac
   time_agentes_api.adm_projeto_salvar(text, text, text, bigint, bigint, text, text, boolean),
   time_agentes_api.adm_vitrine(text, boolean), time_agentes_api.adm_membro_incluir(text, boolean, boolean),
   time_agentes_api.adm_membro_ativar(uuid), time_agentes_api.adm_membro_desativar(uuid),
-  time_agentes_api.adm_membro_projeto(uuid, text, boolean, boolean), time_agentes_api.adm_membros(),
+  time_agentes_api.adm_membro_resetar_autenticador(uuid), time_agentes_api.adm_membro_projeto(uuid, text, boolean, boolean), time_agentes_api.adm_membros(),
   time_agentes_api.adm_acessos(int) to authenticated;
 grant execute on function time_agentes_api.receber_backlog(jsonb, jsonb) to service_role;
 
@@ -100,6 +101,7 @@ insert into _chamadas values
  ('adm_membro_incluir', 'select time_agentes_api.adm_membro_incluir(''novo@teste.invalid'', true, true)::text'),
  ('adm_membro_ativar', 'select time_agentes_api.adm_membro_ativar(''a0000000-0000-0000-0000-000000000007'')::text'),
  ('adm_membro_desativar', 'select time_agentes_api.adm_membro_desativar(''a0000000-0000-0000-0000-000000000003'')::text'),
+ ('adm_membro_resetar_autenticador', 'select time_agentes_api.adm_membro_resetar_autenticador(''a0000000-0000-0000-0000-000000000004'')::text'),
  ('adm_membro_projeto', 'select time_agentes_api.adm_membro_projeto(''a0000000-0000-0000-0000-000000000006'', ''proj-a'', true)::text'),
  ('adm_membros', 'select time_agentes_api.adm_membros()::text'),
  ('adm_acessos', 'select time_agentes_api.adm_acessos()::text');
