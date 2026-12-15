@@ -1,0 +1,15 @@
+-- ---------- resultado (comum) ----------
+select pg_temp.dono();
+\o
+\pset footer off
+\unset QUIET
+select n, case when obtido is not distinct from esperado then 'ok' else 'FALHOU' end as resultado, teste, esperado, obtido
+  from _chk order by n;
+do $$
+declare v_falhas int; v_total int;
+begin
+  select count(*) filter (where obtido is distinct from esperado), count(*) into v_falhas, v_total from _chk;
+  if v_falhas > 0 then raise exception 'FALHOU: % de % caso(s)', v_falhas, v_total; end if;
+  raise warning 'ok: os % casos passaram', v_total;
+end $$;
+rollback;

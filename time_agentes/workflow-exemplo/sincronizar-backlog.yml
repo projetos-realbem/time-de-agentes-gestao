@@ -1,0 +1,80 @@
+# EXEMPLO. Não está instalado em nenhum repositório.
+# Copiar para .github/workflows/sincronizar-backlog.yml do repositório de um projeto,
+# no ramo oficial do backlog (o ramo onde mora o docs/backlog.md).
+#
+# Envia a cópia do docs/backlog.md ao painel Time de agentes depois de cada merge que
+# muda o arquivo. Não há segredo: a prova de origem é o token OIDC do GitHub (N4),
+# pedido com audience = endereço da função ta-backlog.
+#
+# O leitor fica COPIADO no próprio repositório (.github/time-agentes/ler_backlog.py),
+# trazido do repositório de gestão, e é conferido pelo SHA-256 declarado abaixo: se
+# alguém mudar o arquivo sem mudar o resumo aqui (o que passa por PR), o job falha.
+#
+# Antes de instalar (ver o LEIAME do repositório de gestão):
+#   1. o projeto cadastrado no painel com os ids NUMÉRICOS do repositório e do dono e o ramo
+#      (gh api repos/DONO/REPO --jq '.id, .owner.id');
+#   2. trocar RAMO, TA_AUD e LEITOR_SHA256 abaixo;
+#   3. variável do repositório TA_DONO_DO_BACKLOG = nome de quem decide (vira "usuário"
+#      na cópia, com o sobrenome). Sem ela, o leitor recusa.
+name: Sincronizar backlog (Time de agentes)
+
+on:
+  push:
+    branches: [main]            # RAMO oficial do backlog
+    paths: ['docs/backlog.md']
+  workflow_dispatch: {}         # "reenviar tudo": carga inicial ou depois de perda do banco
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: sincronizar-backlog
+  cancel-in-progress: false
+
+jobs:
+  copiar:
+    if: github.ref == 'refs/heads/main'   # RAMO oficial; disparo manual em outro ramo não envia
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TA_AUD: https://SEU-PROJETO.supabase.co/functions/v1/ta-backlog
+      LEITOR: .github/time-agentes/ler_backlog.py
+      LEITOR_SHA256: RESUMO-SHA256-DO-LEITOR    # o mesmo publicado no repositório de gestão
+    steps:
+      # actions/checkout v4.2.2 preso por commit (conferir o SHA na página de releases antes de usar)
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            docs/backlog.md
+            .github/time-agentes/ler_backlog.py
+          sparse-checkout-cone-mode: false
+
+      - name: Conferir o leitor pelo resumo declarado
+        run: echo "$LEITOR_SHA256  $LEITOR" | sha256sum -c --quiet
+
+      # O leitor imprime só o total de itens e de passos, ou "recusado: regra (linha N)";
+      # nunca o conteúdo nem quantos itens são de segurança.
+      - name: Ler o backlog (recusa o arquivo inteiro se algo não bater)
+        env:
+          DONO: ${{ vars.TA_DONO_DO_BACKLOG }}
+        run: |
+          set -euo pipefail
+          python3 -I "$LEITOR" docs/backlog.md --dono "$DONO" \
+            --commit "$GITHUB_SHA" --saida "$RUNNER_TEMP/copia.json"
+
+      - name: Enviar a cópia
+        run: |
+          set -euo pipefail
+          TOKEN=$(curl -fsS -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+                    --data-urlencode "audience=$TA_AUD" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+                  | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["value"])')
+          echo "::add-mask::$TOKEN"
+          status=$(curl -sS --proto '=https' -o "$RUNNER_TEMP/resposta.json" -w '%{http_code}' -X POST "$TA_AUD" \
+                    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+                    --data-binary @"$RUNNER_TEMP/copia.json")
+          # só o resultado e o código do motivo (a função nunca devolve conteúdo)
+          python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print("resultado:", r.get("resultado"), r.get("motivo") or "")' \
+            "$RUNNER_TEMP/resposta.json" || true
+          test "$status" = 200

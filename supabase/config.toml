@@ -1,0 +1,10 @@
+# Time de agentes: gestão do backlog central (e, na fase 2, das atividades dos agentes).
+# Os objetos ficam no projeto Supabase labdame, nos schemas time_agentes e time_agentes_api.
+# Este repositório só tem a parte do Time de agentes; o Lab Dame mora no repositório dele.
+project_id = "gcdrjkqexfbuenpkvovo"
+
+[functions.ta-backlog]
+# Quem chama é o GitHub Actions com o token OIDC do GitHub (não é um login do Supabase):
+# a assinatura e o conteúdo do token são conferidos na própria função (verificar.ts) e de novo no banco.
+# Publicar SEMPRE pelo nome: supabase functions deploy ta-backlog
+verify_jwt = false

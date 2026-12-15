@@ -1,0 +1,142 @@
+-- =====================================================================
+-- Comum a todos os testes do Time de agentes (rodar.sh junta este arquivo
+-- na frente de cada teste). Tudo roda numa transação desfeita no fim.
+-- Contas, fatores e sessões fictícios (domínio reservado .invalid).
+--   …01 adm1     administrador do painel, ativo, fator f…01, sessão 5…01
+--   …02 adm2     administrador do painel, ativo, fator f…02, sessão 5…02
+--   …03 leitor   leitor de proj-a, SEM segurança, fator f…03, sessão 5…03
+--   …04 seg      leitor de proj-a COM segurança, fator f…04, sessão 5…04
+--   …05 outro    leitor só de proj-b, fator f…05, sessão 5…05
+--   …06 labdame  admin do Lab Dame (public.admins), com fator e aal2, NÃO é membro
+--   …07 novo     login comum do projeto, sem fator, não é membro
+-- =====================================================================
+\set ON_ERROR_STOP 1
+\set QUIET 1
+\o /dev/null
+begin;
+
+create temp table _chk(n serial, teste text, obtido text, esperado text);
+grant all on _chk to public;
+grant usage on sequence _chk_n_seq to public;
+
+-- sessão de um login (aal e sessão escolhidos pelo teste)
+create function pg_temp.como(p_uid uuid, p_aal text default 'aal2', p_sid uuid default null) returns void
+language plpgsql as $$
+begin
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', json_build_object('sub', p_uid, 'role', 'authenticated', 'aal', p_aal,
+    'session_id', coalesce(p_sid, ('50000000-0000-0000-0000-' || right(p_uid::text, 12))::uuid))::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+-- visitante sem login (chave pública)
+create function pg_temp.anon() returns void language plpgsql as $$
+begin
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', '{"role":"anon"}', true);
+  perform set_config('role', 'anon', true);
+end $$;
+-- chave de serviço (Edge Function ta-backlog, e também usuarios/agente)
+create function pg_temp.servico() returns void language plpgsql as $$
+begin
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  perform set_config('role', 'service_role', true);
+end $$;
+create function pg_temp.dono() returns void language plpgsql as $$
+begin
+  perform set_config('role', 'none', true);
+  perform set_config('request.jwt.claims', '', true);
+end $$;
+-- valor de uma consulta (desfeita), ou 'erro'
+create function pg_temp.um(p text) returns text language plpgsql as $$
+declare v text;
+begin
+  begin
+    execute p into v;
+    raise exception 'RES:%', coalesce(v, '(nulo)');
+  exception when others then
+    if sqlerrm like 'RES:%' then return substr(sqlerrm, 5); end if;
+    return 'erro';
+  end;
+end $$;
+-- linhas devolvidas, ou 'erro'
+create function pg_temp.n(p text) returns text language plpgsql as $$
+declare k bigint;
+begin execute 'select count(*) from (' || p || ') x' into k; return k::text;
+exception when others then return 'erro'; end $$;
+-- linhas afetadas por insert/update/delete (desfeito), ou 'erro'
+create function pg_temp.mexe(p text) returns text language plpgsql as $$
+declare k bigint;
+begin
+  begin
+    execute p; get diagnostics k = row_count;
+    raise exception 'RES:%', k;
+  exception when others then
+    if sqlerrm like 'RES:%' then return substr(sqlerrm, 5); end if;
+    return 'erro';
+  end;
+end $$;
+-- token do GitHub já conferido (o que a função ta-backlog repassa)
+create function pg_temp.claims(p_repo bigint default 1001, p_dono bigint default 2001, p_ref text default 'refs/heads/main',
+  p_jti text default null, p_sha text default '1111111111111111111111111111111111111111', p_extra jsonb default '{}')
+returns jsonb language sql volatile as $$
+  select jsonb_build_object('iss', 'https://token.actions.githubusercontent.com',
+    'aud', 'https://exemplo.supabase.co/functions/v1/ta-backlog',
+    'exp', (extract(epoch from now()) + 300)::bigint, 'iat', extract(epoch from now())::bigint,
+    'jti', coalesce(p_jti, gen_random_uuid()::text), 'repository_id', p_repo::text,
+    'repository_owner_id', p_dono::text, 'repository_visibility', 'private', 'ref', p_ref,
+    'event_name', 'push', 'sha', p_sha) || p_extra
+$$;
+grant execute on function pg_temp.como(uuid, text, uuid), pg_temp.anon(), pg_temp.servico(), pg_temp.dono(),
+  pg_temp.um(text), pg_temp.n(text), pg_temp.mexe(text),
+  pg_temp.claims(bigint, bigint, text, text, text, jsonb) to public;
+
+-- ---------- dados fictícios (como dono do banco) ----------
+insert into auth.users(id, email) values
+ ('a0000000-0000-0000-0000-000000000001', 'adm1@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000002', 'adm2@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000003', 'leitor@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000004', 'seg@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000005', 'outro@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000006', 'labdame@teste.invalid'),
+ ('a0000000-0000-0000-0000-000000000007', 'novo@teste.invalid');
+insert into public.admins(email) values ('labdame@teste.invalid');
+insert into auth.mfa_factors(id, user_id, friendly_name, factor_type, status)
+select ('f0000000-0000-0000-0000-00000000000' || k)::uuid, ('a0000000-0000-0000-0000-00000000000' || k)::uuid,
+       'autenticador', 'totp', 'verified'
+  from generate_series(1, 6) k;
+insert into auth.sessions(id, user_id, aal, factor_id)
+select ('50000000-0000-0000-0000-00000000000' || k)::uuid, ('a0000000-0000-0000-0000-00000000000' || k)::uuid,
+       'aal2', ('f0000000-0000-0000-0000-00000000000' || k)::uuid
+  from generate_series(1, 6) k;
+insert into auth.sessions(id, user_id, aal) values ('50000000-0000-0000-0000-000000000007', 'a0000000-0000-0000-0000-000000000007', 'aal1');
+
+insert into time_agentes.config(chave, valor) values ('aud', 'https://exemplo.supabase.co/functions/v1/ta-backlog');
+insert into time_agentes.projetos(id, nome, repositorio_id, repositorio_dono_id, ramo) values
+ ('proj-a', 'Projeto A', 1001, 2001, 'main'),
+ ('proj-b', 'Projeto B', 1002, 2001, 'oficial');
+insert into time_agentes.membros(user_id, fator_id, admin_painel, ativo) values
+ ('a0000000-0000-0000-0000-000000000001', 'f0000000-0000-0000-0000-000000000001', true, true),
+ ('a0000000-0000-0000-0000-000000000002', 'f0000000-0000-0000-0000-000000000002', true, true),
+ ('a0000000-0000-0000-0000-000000000003', 'f0000000-0000-0000-0000-000000000003', false, true),
+ ('a0000000-0000-0000-0000-000000000004', 'f0000000-0000-0000-0000-000000000004', false, true),
+ ('a0000000-0000-0000-0000-000000000005', 'f0000000-0000-0000-0000-000000000005', false, true);
+insert into time_agentes.membro_projeto(user_id, projeto_id, ve_seguranca) values
+ ('a0000000-0000-0000-0000-000000000003', 'proj-a', false),
+ ('a0000000-0000-0000-0000-000000000004', 'proj-a', true),
+ ('a0000000-0000-0000-0000-000000000005', 'proj-b', false);
+
+-- cópia do backlog fictício (gerada pelo leitor de verdade) para proj-a
+select pg_temp.servico();
+create temp table _carga as select time_agentes_api.receber_backlog(pg_temp.claims(), :'copia'::jsonb) as r;
+select pg_temp.dono();
+-- cópia mínima para proj-b
+select pg_temp.servico();
+create temp table _carga_b as select time_agentes_api.receber_backlog(
+  pg_temp.claims(1002, 2001, 'refs/heads/oficial', null, '2222222222222222222222222222222222222222'),
+  '{"formato":1,"versao_leitor":"1.0.0","resumo":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "commit":"2222222222222222222222222222222222222222",
+    "itens":[{"id":"BX-001","grupo":"Grupo B","titulo":"Item do projeto B ZZPROJB","situacao":"aberto","classe":"normal"},
+             {"id":"BX-002","grupo":"Grupo B","titulo":"Item de segurança","situacao":"aberto","classe":"seguranca"}]}'::jsonb) as r;
+select pg_temp.dono();
+grant select on _carga, _carga_b to public;

@@ -1,0 +1,79 @@
+# Time de agentes, fase 1: backlog central
+
+Terceiro sistema no projeto Supabase `labdame`, ao lado do Lab Dame (`public`) e do My Notes (`mynotes`). Não muda nenhuma tabela, função ou policy deles. Desenho: `painel-automatico-v2.md`, o parecer de Segurança da v2 (condições N1 a N7) e o parecer do gate OWASP da fase 1, no repositório do plugin `time-de-produto`.
+
+## Onde o código mora
+
+No repositório **privado** `projetos-realbem/time-de-agentes-gestao`, não no repositório público do Lab Dame. A pasta foi montada para ser copiada inteira para lá:
+
+```
+supabase/migrations/20261215a_time_agentes_estrutura.sql
+supabase/migrations/20261215b_time_agentes_funcoes.sql
+supabase/functions/ta-backlog/          (função e testes)
+supabase/config.toml                    (só o bloco [functions.ta-backlog])
+supabase/tests/time_agentes/            (testes de banco)
+time_agentes/                           (leitor, workflow de exemplo, conferência, este LEIAME)
+```
+
+O `supabase/tests/time_agentes/` usa a cópia do esquema do Lab Dame em `referencia/labdame-schema.sql` (o teste confirma que nada do Lab Dame muda). Quando o esquema do Lab Dame mudar, atualizar a cópia ou apontar `LABDAME_SCHEMA` para o arquivo do repositório dele.
+
+Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/time-agentes/ler_backlog.py` e o workflow. O workflow confere o leitor pelo SHA-256 declarado nele; ao atualizar o leitor aqui, publicar o novo resumo (`shasum -a 256 time_agentes/leitor/ler_backlog.py`) e atualizar a cópia e o resumo em cada projeto, por PR.
+
+## Peças
+
+| Peça | Arquivo |
+|---|---|
+| Estrutura (schemas `time_agentes` fechado e `time_agentes_api` janela; tabelas; regras puras; registros só de inclusão; retenção) | `supabase/migrations/20261215a_time_agentes_estrutura.sql` |
+| Funções (porta da gestão com N1, gestão, administração, vitrine, recebimento) e liberações uma a uma | `supabase/migrations/20261215b_time_agentes_funcoes.sql` |
+| Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
+| Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
+| Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
+| Conferência só de leitura no projeto, antes de aplicar | `time_agentes/conferir_labdame.sql` |
+| Testes de banco (Docker local) | `supabase/tests/time_agentes/` |
+
+## Regras que valem nos dois lados (leitor e banco)
+
+- **Item de segurança:** grupo de segurança/LGPD/riscos a vigiar, ou palavra da lista em qualquer campo de texto (título, detalhe, origem, situação, motivo da prioridade, depende de, referência, prazo, concluído em). Na dúvida, é segurança. Mudar a lista nos dois arquivos (`PALAVRAS_SEG` no leitor e `time_agentes._tem_palavra_seg` no banco).
+- **Quem não lê segurança** não vê nada que permita contar itens de segurança: o diário mostra só os números dos itens normais, o motivo "repositório público com item de segurança" aparece como `conteudo_recusado`, o alerta de itens sumidos considera só os normais e a vitrine não mostra o identificador do item.
+- **E-mail em texto:** só os domínios reservados da RFC 2606 (`example.com/.net/.org`, `.example`, `.test`, `.invalid`, `.localhost`). Qualquer outro recusa o arquivo inteiro.
+- **Quem decide:** `TA_DONO_DO_BACKLOG` é obrigatório; o nome (com o sobrenome) vira "usuário".
+
+## Retenção (decidida em 15/12/2026)
+
+Diário de sincronizações e histórico do backlog: 12 meses. Registro de acessos: 180 dias. Tokens usados (`jti`): apagados depois de vencer. A limpeza roda sozinha a cada recebimento (`time_agentes._limpar`); o gatilho de "só inclusão" só deixa apagar o que passou do prazo. Recusas de quem não é membro somam numa linha por login a cada 10 minutos.
+
+## Rodar os testes (só local)
+
+```bash
+# banco: container postgres:16 local; cria e apaga só bancos cujo nome começa com labdame_ta
+TA_PG_CONTAINER=<nome do container> bash supabase/tests/time_agentes/rodar.sh
+# leitor
+python3 -m unittest discover -s time_agentes/leitor -v
+# função (Node 23.6 ou mais novo; o index.ts roda com Deno simulado)
+node --test supabase/functions/ta-backlog/
+```
+
+`TA_SABOTAGEM=arquivo.sql` aplica um SQL depois das migrations, para provar que os testes falham quando uma regra é aberta.
+
+## Regra para migrations futuras nestes schemas
+
+O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default privileges in schema` não tira esse padrão (é global). Toda migration que criar função em `time_agentes` ou `time_agentes_api` termina com `select time_agentes._fechar();` e repete as liberações (`grant execute ...`) que quiser manter. O teste `10_portas_fechadas` varre as funções e falha se sobrar porta aberta.
+
+## Antes de aplicar no projeto `labdame` (nada disso foi feito)
+
+1. Condições do parecer que não são código: C3/N5 (organização, administradores com duas etapas, região, DPA), N7 (aceite escrito do risco R4), verificação em duas etapas (TOTP) habilitada no Auth do projeto.
+2. Criar o repositório privado e mover o código para lá.
+3. Rodar `time_agentes/conferir_labdame.sql` no projeto (só leitura) e conferir o esperado de cada bloco.
+4. Aplicar as duas migrations, em ordem, no SQL Editor (papel `postgres`), com o "ok" do dono do painel.
+5. Incluir `time_agentes_api` em Settings > API > Exposed schemas. `time_agentes` **não** entra.
+6. `insert into time_agentes.config values ('aud', 'https://<ref>.supabase.co/functions/v1/ta-backlog');`
+7. Publicar a função pelo nome (`supabase functions deploy ta-backlog`) e definir o segredo `TA_BACKLOG_AUD` com o mesmo endereço. A função usa `SUPABASE_SERVICE_ROLE_KEY`; se o projeto só tiver as chaves novas (`sb_secret_`), conferir se essa variável já traz a chave nova; senão, ajustar o `index.ts` para ler a variável onde ela estiver.
+8. Primeiro administrador do painel, por SQL, logo depois de ele cadastrar o autenticador (um só, TOTP):
+   ```sql
+   insert into time_agentes.membros(user_id, fator_id, admin_painel, ativo, ativado_em)
+   select f.user_id, f.id, true, true, now() from auth.mfa_factors f
+    where f.user_id = '<uuid do login>' and f.status = 'verified' and f.factor_type = 'totp';
+   ```
+   O segundo administrador e os leitores entram pela função `adm_membro_incluir` e são ativados por `adm_membro_ativar`, na presença de um administrador: o autenticador tem de ter sido cadastrado há no máximo 15 minutos.
+9. Cadastrar cada projeto (`adm_projeto_salvar`) com os ids numéricos do repositório e do dono e o ramo oficial; copiar o leitor e instalar o workflow no repositório; definir a variável `TA_DONO_DO_BACKLOG`.
+10. Rodar o teste de portas fechadas contra o projeto, só leitura, com a chave pública.
