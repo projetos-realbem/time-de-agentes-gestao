@@ -95,6 +95,9 @@ insert into _chk(teste, obtido, esperado) values
 update time_agentes.membros set ativo = false, suspenso_em = now(), motivo_suspensao = 'manual'
  where user_id = 'a0000000-0000-0000-0000-000000000005';
 update auth.mfa_factors set created_at = now() - interval '3 days' where id = 'f0000000-0000-0000-0000-000000000005';
+-- a pessoa entra no painel (senha e código) e vê "ainda não ativado": prova de presença
+select pg_temp.como('a0000000-0000-0000-0000-000000000005');
+select time_agentes_api.meus_projetos();
 select pg_temp.como('a0000000-0000-0000-0000-000000000001');
 insert into _r select 'ativar_antigo', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000005');
 select pg_temp.dono();
@@ -217,15 +220,15 @@ select pg_temp.como('a0000000-0000-0000-0000-000000000001');
 insert into _r select 'ativar_telefone', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000007');
 select pg_temp.dono();
 update auth.mfa_factors set factor_type = 'totp' where id = 'f0000000-0000-0000-0000-000000000007';
+-- a pessoa confirma o código: a sessão dela sobe a aal2 com o autenticador
+update auth.sessions set aal = 'aal2', factor_id = 'f0000000-0000-0000-0000-000000000007'
+ where id = '50000000-0000-0000-0000-000000000007';
 select pg_temp.como('a0000000-0000-0000-0000-000000000007', 'aal2');
 insert into _r select 'novo_antes', time_agentes_api.meus_projetos();
 select pg_temp.como('a0000000-0000-0000-0000-000000000003');
 insert into _r select 'leitor_ativa', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000007');
 select pg_temp.como('a0000000-0000-0000-0000-000000000001');
 insert into _r select 'ativar_totp', time_agentes_api.adm_membro_ativar('a0000000-0000-0000-0000-000000000007');
-select pg_temp.dono();
-update auth.sessions set aal = 'aal2', factor_id = 'f0000000-0000-0000-0000-000000000007'
- where id = '50000000-0000-0000-0000-000000000007';
 select pg_temp.como('a0000000-0000-0000-0000-000000000007', 'aal2');
 insert into _r select 'novo_depois', time_agentes_api.meus_projetos();
 select pg_temp.dono();
