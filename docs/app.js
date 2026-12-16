@@ -1,8 +1,11 @@
-// Time de agentes · Gestão (fase 1: backlog central).
-// Especificação: painel-gestao-tela-spec.md, com as decisões de 15/12/2026
-// (sem a janela de 15 minutos na ativação, "Apagar autenticador" na lista de
-// membros, "Gestor da ferramenta" escondido até a fase 2, aviso de cópia
-// parada a partir de 30 dias).
+// Time de agentes · Gestão (fase 1: backlog central; fase 2: atividade dos agentes).
+// Especificação: painel-gestao-tela-spec.md, adendos v2 e v3 (atividade), com as
+// decisões de 15/12/2026 (sem a janela de 15 minutos na ativação, "Apagar
+// autenticador" na lista de membros, aviso de cópia parada a partir de 30 dias;
+// na fase 2: Fluxo atualizado a cada 30 s, agentes em cartões na ordem do fluxo,
+// sem exportação de atividade, estimativa de horas de squad humana por fator do
+// papel, filtro de apelido digitado e exato; apelido só com o filtro aplicado;
+// atualização automática pausada depois de 15 minutos sem interação).
 //
 // Regras de segurança desta página (seção 7):
 // - sessão só na memória da aba: nada em localStorage, sessionStorage,
@@ -48,7 +51,9 @@
     proj: null, dados: null, sinc: null, filtros: Object.create(null),
     navTok: 0, focarAba: false,
     admProjetos: null, membros: null, acessos: null, acessosDias: 30, acessosFiltro: 'todos',
-    membrosFiltro: new Set(['agu', 'ativo', 'susp', 'desat'])
+    membrosFiltro: new Set(['agu', 'ativo', 'susp', 'desat']),
+    // fase 2: atividade dos agentes (período, filtros e apelido só aqui, nunca no endereço)
+    emVG: false, ativ: null, reg: null, regProjetos: null, fluxoUI: null
   };
 
   // ---------------------------------------------------------------------
@@ -302,6 +307,7 @@
   function sessaoTerminou() {
     if (j1 || S.saindo) return;
     S.logado = false;
+    pararAuto();
     j1 = janela('A sua sessão terminou', { fixa: true });
     const b = botao('Entrar de novo', 'p', () => { S.saindo = true; location.replace(BASE + '#sessao-terminou'); location.reload(); });
     j1.trocar('A sua sessão terminou', h('p', null, 'Entre de novo para continuar.'), h('div', { class: 'botoes' }, b));
@@ -309,6 +315,7 @@
   }
   async function sair() {
     S.saindo = true;
+    pararAuto();
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem internet: recarrega do mesmo jeito */ }
     location.replace(BASE);
   }
@@ -320,9 +327,9 @@
   // ---------------------------------------------------------------------
   // T1. Entrada
   // ---------------------------------------------------------------------
-  function campoTexto(rot, attrs, ajuda) {
+  function campoTexto(rot, attrs, ajuda, tag) {
     const id = novoId('c'), idE = id + '-e', idA = ajuda ? id + '-a' : null;
-    const input = h('input', Object.assign({ id, 'aria-describedby': [idA, idE].filter(Boolean).join(' ') }, attrs));
+    const input = h(tag || 'input', Object.assign({ id, 'aria-describedby': [idA, idE].filter(Boolean).join(' ') }, attrs));
     const err = h('div', { class: 'erro-t', id: idE });
     const wrap = h('div', { class: 'campo' }, h('label', { for: id }, rot), input, ajuda ? h('div', { class: 'ajuda', id: idA }, ajuda) : null, err);
     wrap.input = input;
@@ -653,7 +660,7 @@
   function entrarNoPainel(d) {
     S.meus = d; S.meusFresco = true; S.admin = !!d.admin_painel; S.logado = true;
     const pedida = S.rotaPedida; S.rotaPedida = '';
-    if (pedida && /^#\/(projeto|admin)\//.test(pedida)) return ir(pedida);
+    if (pedida && /^#\/(projeto\/|admin\/|fluxo$|registro$)/.test(pedida)) return ir(pedida);
     // a visão geral abre sempre, mesmo com um projeto só (adendo v2, 3.6)
     ir('#/');
   }
@@ -665,11 +672,14 @@
   window.addEventListener('hashchange', () => { if (S.logado) rotear(); });
   function rotear() {
     S.navTok++;
+    // sair do Fluxo para a atualização automática
+    pararAuto(); S.fluxoUI = null;
+    const eraVG = S.emVG; S.emVG = false;
     const r = location.hash.replace(/^#/, '') || '/';
     let m;
-    if (r === '/') return telaVisaoGeral();
-    // rotas reservadas para a fase 2 (Fluxo e Registro): só existem quando a visão estiver liberada
-    if ((m = /^\/(fluxo|registro)$/.exec(r)) && VISOES().indexOf(m[1]) >= 0) return telaVisaoGeral();
+    if (r === '/') return telaVisaoGeral(null, eraVG);
+    // Fluxo e Registro só existem para quem vê a atividade; para os outros, a visão geral, sem mensagem
+    if ((m = /^\/(fluxo|registro)$/.exec(r))) return VISOES().indexOf(m[1]) >= 0 ? telaVisaoGeral(m[1], eraVG) : ir('#/');
     if ((m = /^\/projeto\/([a-z0-9][a-z0-9-]{1,39})(?:\/(passos|diario))?$/.exec(r))) return telaBacklog(m[1], m[2] || 'itens');
     if ((m = /^\/admin\/(projetos|membros|acessos)$/.exec(r))) return telaAdmin(m[1]);
     ir('#/');
@@ -738,9 +748,18 @@
   // ---------------------------------------------------------------------
   // Visão geral (adendo v2, seção 3): substitui a T5 "Projetos"
   // ---------------------------------------------------------------------
-  // Vistas da página inicial. Na fase 1 só existe o backlog; a barra de abas só é
-  // desenhada com duas ou mais (na fase 2 entram 'fluxo' e 'registro' para quem tem ve_atividade).
-  const VISOES = () => ['backlog'];
+  // Vistas da página inicial (adendo v3, 3.2). A barra de abas só aparece com duas ou mais.
+  // Backlog: quem tem projeto, o administrador, ou quem não tem mais nada para ver (estado vazio da v2).
+  // Fluxo e Registro: quem tem ve_atividade (o administrador também). Quem decide é o banco;
+  // esconder aqui é conforto.
+  const veAtividade = () => !!(S.meus && (S.meus.ve_atividade === true || S.meus.admin_painel === true));
+  function VISOES() {
+    const ps = S.meus && Array.isArray(S.meus.projetos) ? S.meus.projetos : [];
+    const v = [];
+    if (S.admin || ps.length || !veAtividade()) v.push('backlog');
+    if (veAtividade()) v.push('fluxo', 'registro');
+    return v;
+  }
   const fmtN = n => Number(n).toLocaleString('pt-BR');
   const temNumeros = p => !!(p && p.numeros && typeof p.numeros === 'object');
   const diaLocal = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -817,38 +836,914 @@
       h('span', { class: 'abrir', 'aria-hidden': 'true' }, 'Abrir o backlog →'));
   }
 
-  async function telaVisaoGeral() {
+  const NOME_VISTA = { backlog: 'Backlog', fluxo: 'Fluxo', registro: 'Registro' };
+  const APOIO_VISTA = {
+    fluxo: 'Uso dos agentes do plugin nas máquinas com o envio ligado.',
+    registro: 'Cada execução de agente, da mais recente para a mais antiga. O detalhe fica guardado por 90 dias.'
+  };
+  const hashVista = k => (k === 'backlog' ? '#/' : '#/' + k);
+  // a marca ⚠ é só visual; o nome lido vem do aria-label "Fluxo, com alerta"
+  function rotuloAbaVista(k) {
+    if (k === 'fluxo' && S.meus && S.meus.atividade_alerta === true)
+      return ['Fluxo', h('span', { 'aria-hidden': 'true', class: 'marca-alerta' }, ' ⚠')];
+    return NOME_VISTA[k];
+  }
+  // marca de alerta na aba Fluxo (3.2): acende pelos mesmos casos dos alertas de envio
+  function marcarAlertaFluxo(ligado) {
+    if (!S.meus) return;
+    S.meus.atividade_alerta = !!ligado;
+    const aba = document.getElementById('vg-fluxo');
+    if (aba) {
+      aba.replaceChildren(); anexar(aba, rotuloAbaVista('fluxo'));
+      if (ligado) aba.setAttribute('aria-label', 'Fluxo, com alerta'); else aba.removeAttribute('aria-label');
+    }
+  }
+
+  // vista: 'backlog', 'fluxo', 'registro' ou nulo (a primeira liberada). dentroDaVG: troca de aba
+  // dentro da visão geral (não chama meus_projetos de novo).
+  async function telaVisaoGeral(vista, dentroDaVG) {
     const tok = S.navTok;
     S.proj = null; S.dados = null; S.sinc = null;
     const cab = apoio => h('div', { class: 'cab-vg' }, h('h1', null, 'Visão geral'), apoio ? h('p', { class: 'muted' }, apoio) : null);
-    const mostrar = function () { pagina.apply(null, ['projetos', 'Visão geral'].concat([].slice.call(arguments))); document.body.classList.add('fundo-pagina'); };
-    if (!S.meusFresco) {
-      mostrar(cab(null), carregando('Carregando a visão geral...'));
+    const mostrar = function (tit) { pagina.apply(null, ['projetos', tit].concat([].slice.call(arguments, 1))); document.body.classList.add('fundo-pagina'); };
+    if (!S.meusFresco && !(dentroDaVG && S.meus)) {
+      mostrar('Visão geral', cab(null), carregando('Carregando a visão geral...'));
       let d;
       try { d = await rpc('meus_projetos'); } catch (e) {
         if (e === ERRO_SESSAO) return;
-        return mostrar(cab(null), erroCarga('a visão geral', e, telaVisaoGeral));
+        return mostrar('Visão geral', cab(null), erroCarga('a visão geral', e, () => telaVisaoGeral(vista)));
       }
       if (tok !== S.navTok) return;
       if (negado(d)) { S.logado = false; return telaNaoLiberado(); }
       S.meus = d; S.admin = !!d.admin_painel;
     }
     S.meusFresco = false;
+    if (!veAtividade()) { S.ativ = null; S.reg = null; S.regProjetos = null; }
+    const vs = VISOES();
+    if (vista && vs.indexOf(vista) < 0) return ir('#/');
+    if (!vista) {
+      vista = vs[0];
+      // gestor sem projeto: #/ abre o Fluxo
+      if (vista !== 'backlog') history.replaceState(null, '', BASE + '#/' + vista);
+    }
+    S.emVG = true;
     const ps = Array.isArray(S.meus.projetos) ? S.meus.projetos : [];
     const n = ps.length;
-    const apoio = S.admin ? 'Backlog dos ' + n + ' projetos cadastrados.'
-      : (n === 1 ? 'Backlog do projeto que você acompanha.' : 'Backlog dos ' + n + ' projetos que você acompanha.');
+    const apoioBacklog = !n ? null : (S.admin ? 'Backlog dos ' + n + ' projetos cadastrados.'
+      : (n === 1 ? 'Backlog do projeto que você acompanha.' : 'Backlog dos ' + n + ' projetos que você acompanha.'));
+    const apoio = vista === 'backlog' ? apoioBacklog : APOIO_VISTA[vista];
+    const tit = vista === 'backlog' ? 'Visão geral' : NOME_VISTA[vista];
+    if (vs.length < 2) {
+      const corpo = h('div');
+      mostrar(tit, cab(apoio), faixaAlertaAutenticador(), corpo);
+      return montarVistaBacklog(corpo, ps);
+    }
+    const lista = h('div', { role: 'tablist', class: 'abas', 'aria-label': 'Vistas da visão geral' });
+    vs.forEach((k, idx) => {
+      const b = h('button', { type: 'button', role: 'tab', id: 'vg-' + k, 'aria-selected': String(k === vista), 'aria-controls': 'painel-vg', tabindex: k === vista ? '0' : '-1' });
+      anexar(b, rotuloAbaVista(k));
+      if (k === 'fluxo' && S.meus.atividade_alerta === true) b.setAttribute('aria-label', 'Fluxo, com alerta');
+      b.addEventListener('click', () => { S.focarAba = true; ir(hashVista(k)); });
+      b.addEventListener('keydown', ev => {
+        let j = null;
+        if (ev.key === 'ArrowRight') j = (idx + 1) % vs.length;
+        else if (ev.key === 'ArrowLeft') j = (idx + vs.length - 1) % vs.length;
+        else if (ev.key === 'Home') j = 0;
+        else if (ev.key === 'End') j = vs.length - 1;
+        if (j === null) return;
+        ev.preventDefault(); S.focarAba = true; ir(hashVista(vs[j]));
+      });
+      lista.append(b);
+    });
+    const painelVG = h('div', { role: 'tabpanel', id: 'painel-vg', 'aria-labelledby': 'vg-' + vista, class: 'painel-vg' });
+    mostrar(tit, cab(apoio), faixaAlertaAutenticador(), lista, painelVG);
+    if (S.focarAba) { S.focarAba = false; const t = document.getElementById('vg-' + vista); if (t) t.focus(); }
+    if (vista === 'fluxo') montarFluxo(painelVG);
+    else if (vista === 'registro') montarRegistro(painelVG);
+    else montarVistaBacklog(painelVG, ps);
+  }
+
+  function montarVistaBacklog(alvo, ps) {
+    const n = ps.length;
     if (!n) {
-      return mostrar(cab(null), faixaAlertaAutenticador(), S.admin
+      alvo.append(S.admin
         ? vazio('Nenhum projeto cadastrado ainda.', h('a', { class: 'btn p', href: '#/admin/projetos' }, 'Cadastrar o primeiro projeto'))
         : vazio('Você ainda não tem nenhum projeto liberado. Peça a um administrador do painel para ligar você a um projeto.'));
+      return;
     }
-    mostrar(cab(apoio), faixaAlertaAutenticador(),
+    anexar(alvo, [
       h('section', { 'aria-labelledby': 'numeros-t' }, h('h2', { id: 'numeros-t', class: 'sr' }, 'Números do backlog'), fileiraNumeros(ps),
         ps.some(p => p.ve_seguranca) ? h('p', { class: 'small muted nota-seg' }, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Os números incluem os itens de segurança dos projetos em que você os vê.') : null),
       h('section', { 'aria-labelledby': 'proj-t' },
         h('h2', { id: 'proj-t', class: 'titulo-secao' }, 'Backlog por projeto ', h('span', { class: 'muted' }, '(' + n + ')')),
-        h('ul', { class: 'grade' }, ps.map(p => h('li', null, cartaoProjeto(p))))));
+        h('ul', { class: 'grade' }, ps.map(p => h('li', null, cartaoProjeto(p)))))]);
+  }
+
+  // ---------------------------------------------------------------------
+  // Atividade dos agentes (fase 2, adendo v3): abas Fluxo e Registro.
+  // Regras (1.1): nenhuma visão por pessoa (nenhum total, taxa, ordem ou gráfico
+  // por apelido); o apelido só aparece no campo de filtro e, com o filtro aplicado,
+  // na coluna "Apelido" do Registro (sem o filtro o servidor não manda e a página
+  // não mostra, nem se vier); com o filtro de apelido, nenhuma contagem; aviso de autoria (C6) fixo nas
+  // duas abas; período, filtros e apelido só na memória desta aba.
+  // ---------------------------------------------------------------------
+  // Catálogo na ordem do fluxo de trabalho. Código = o que o banco manda (LEIAME, fase 2).
+  // fator: horas de uma squad humana por hora de execução concluída (decisão de 15/12/2026);
+  // nulo = sem estimativa (fica fora da soma).
+  const AGENTES = [
+    ['product-owner', 'Product Owner', 'Escreve os requisitos', 22],
+    ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', null],
+    ['go-to-market', 'Go-to-market', 'Cliente, preço e funil', 115],
+    ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs', 63],
+    ['ux-ui', 'UX/UI', 'Desenha as telas e o visual', 80],
+    ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes', 36],
+    ['dev-frontend', 'Dev Frontend', 'Constrói as telas', 52],
+    ['qa-revisor', 'QA', 'Confere contra os requisitos', 31],
+    ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais', 60],
+    ['devops', 'DevOps', 'Esteira: verifica o PR e publica', 75]
+  ].map(([codigo, nome, apoio, fator]) => Object.freeze({ codigo, nome, apoio, fator }));
+  const agenteDe = c => AGENTES.find(a => a.codigo === c) || null;
+  const nomeAgente = c => { const a = agenteDe(c); return a ? a.nome : String(c || ''); };
+  const SIT_EXEC = { rodando: ['Rodando', '●'], ok: ['Concluída', '✓'], falhou: ['Falhou', '✕'], interrompido: ['Interrompida', '■'], sem_sinal: ['Sem sinal', '◌'] };
+  const SIT_EXEC_ORDEM = ['rodando', 'ok', 'falhou', 'interrompido', 'sem_sinal'];
+  const PERIODOS = [[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias']];
+  const LIMITE_DIAS_SEM_AVISO = 3;
+  const ATUALIZACAO_MS = 30000;
+  // B3 do gate da fase 2: sem interação na página por 15 min, a atualização automática pausa
+  const INATIVIDADE_MS = 15 * 60000;
+  const MIN_TERMINADAS_PCT = 10;
+  const AVISO_AUTORIA = 'Estes registros vêm das máquinas sem prova de autoria; não servem para atribuir um fato a uma pessoa.';
+  const TEXTO_ESTIMATIVA = 'Estimativa, não medição: duração das execuções concluídas × fator do papel, calibrado pela mediana das estimativas manuais do painel antigo. Serve para dimensionar o uso da ferramenta, não para avaliar pessoas.';
+  // mesma regra do banco (apelido sem espaço e sem acento; comparação sem maiúsculas)
+  const RE_APELIDO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+  const PROJ_ESPECIAL = ['(outro)', '(sem projeto)'];
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+
+  const ativPadrao = () => ({ dias: 30, resumo: null, em: null, mensal: null, mensalAgente: '' });
+  const regPadrao = () => ({ dias: 30, agente: '', projeto: '', sit: new Set(SIT_EXEC_ORDEM), apelido: '', aberto: false });
+  const A = () => (S.ativ || (S.ativ = ativPadrao()));
+  const R = () => (S.reg || (S.reg = regPadrao()));
+  const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
+  const hms = d => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const fDMH = v => fDM(v) + ' ' + fHora(v);
+
+  // Duração (4.2): "45 s", "12 min", "1 h 05 min"; 100 h ou mais: "123 h".
+  function fDur(seg) {
+    const s = Math.max(0, Math.round(Number(seg) || 0));
+    if (s === 0) return '0 min';
+    if (s < 60) return s + ' s';
+    const min = Math.floor(s / 60);
+    if (min < 60) return min + ' min';
+    const hh = Math.floor(min / 60), mm = min % 60;
+    if (hh >= 100) return fmtN(hh) + ' h';
+    return hh + ' h ' + String(mm).padStart(2, '0') + ' min';
+  }
+  // Estimativa de horas de uma squad humana: duração das concluídas × fator do papel. Nunca por apelido.
+  const estimativaSeg = l => { const a = agenteDe(l.agente); return a && a.fator ? num(l.duracao_ok_seg) * a.fator : null; };
+
+  function faixaFixa(ic, partes, tipo) {
+    // sem role: as faixas do Fluxo são redesenhadas a cada 30 s e não devem ser anunciadas toda vez
+    const p = h('p');
+    anexar(p, partes);
+    return h('div', { class: 'faixa' + (tipo ? ' ' + tipo : '') }, h('span', { class: 'ic', 'aria-hidden': 'true' }, ic), h('div', null, p));
+  }
+  const avisoAutoria = () => faixaFixa('ℹ', AVISO_AUTORIA);
+  function celProjeto(x, comId) {
+    if (PROJ_ESPECIAL.indexOf(x.projeto) >= 0) return h('span', { class: 'muted' }, x.projeto);
+    const nome = x.projeto_nome || x.projeto || '';
+    return [h('span', null, nome), comId && x.projeto ? h('div', { class: 'mono small muted' }, x.projeto) : null];
+  }
+  function vazioNuncaAtividade() {
+    return h('div', { class: 'vazio esq' },
+      h('h2', null, 'Ainda não chegou nenhuma execução'),
+      h('p', null, 'As execuções aparecem aqui quando alguém usa um agente do plugin time-de-produto com o envio de atividade ligado.'),
+      h('p', null, 'Para ligar o envio numa máquina, siga a seção "Painel de atividade" no README do plugin time-de-produto: ligue o envio na configuração do plugin, cole a chave de envio recebida de um administrador do painel, por canal privado, e escolha um apelido. Esta página não mostra a chave.'),
+      S.admin ? h('p', null, 'Confira também se as pastas dos projetos estão cadastradas em Administração › Projetos.') : null);
+  }
+
+  // Sem permissão no meio do uso (seção 8)
+  async function tratarNegadoAtividade() {
+    pararAuto(); S.fluxoUI = null;
+    const tok = S.navTok;
+    let d;
+    try { d = await rpc('meus_projetos'); } catch (e) {
+      if (e === ERRO_SESSAO) return;
+      return pagina('projetos', 'Visão geral', erroCarga('os seus projetos', e, rotear));
+    }
+    if (tok !== S.navTok) return;
+    if (negado(d)) { S.logado = false; S.cadastrado = null; return telaNaoLiberado(); }
+    S.meus = d; S.admin = !!d.admin_painel; S.emVG = false;
+    const cab = h('div', { class: 'cab-vg' }, h('h1', null, 'Visão geral'));
+    if (veAtividade()) {
+      return pagina('projetos', 'Visão geral', cab, h('div', { class: 'vazio', role: 'alert' },
+        h('p', null, 'Não foi possível carregar a atividade dos agentes. Tente de novo; se continuar, avise um administrador do painel.'),
+        botao('Tentar de novo', '', rotear)));
+    }
+    S.ativ = null; S.reg = null; S.regProjetos = null;
+    pagina('projetos', 'Visão geral', cab,
+      vazio('Você não tem mais acesso à atividade dos agentes. Se precisar, fale com um administrador do painel.', h('a', { href: '#/' }, 'Ver a visão geral')));
+  }
+
+  // ---------- atualização automática do Fluxo (decisão 1 de 15/12/2026) ----------
+  let autoTimer = null;
+  function pararAuto() { if (autoTimer) clearTimeout(autoTimer); autoTimer = null; }
+  function fluxoAtivo() { const F = S.fluxoUI; return F && F.tok === S.navTok ? F : null; }
+  function agendarAuto(espera) {
+    pararAuto();
+    const F = fluxoAtivo();
+    if (!F || !S.logado || document.hidden || F.pausado) return;
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      // B3: tela esquecida aberta não continua mostrando o "Agora" sozinha
+      if (Date.now() - ultimaInteracao >= INATIVIDADE_MS) return pausarPorInatividade();
+      carregarFluxo('auto');
+    }, espera === undefined ? ATUALIZACAO_MS : Math.max(0, espera));
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { pararAuto(); return; }
+    const F = fluxoAtivo();
+    if (F && !F.pausado && S.ativ && S.ativ.em) agendarAuto(ATUALIZACAO_MS - (Date.now() - S.ativ.em.getTime()));
+  });
+
+  // ---------- inatividade (B3 do gate da fase 2) ----------
+  // Interação = tecla, clique ou toque, rolagem (roda do mouse, toque ou teclado), foco.
+  // O evento "scroll" não entra: a própria página o dispara ao redesenhar (a faixa de pausa
+  // empurra o conteúdo), e isso não é uso. O foco que o redesenho devolve ao cartão também não.
+  let ultimaInteracao = Date.now();
+  let focoProgramatico = false;
+  function interagiu(ev) {
+    if (ev.type === 'focusin' && focoProgramatico) return;
+    ultimaInteracao = Date.now();
+    const F = fluxoAtivo();
+    // o próprio botão "Retomar" (e a faixa dele) retoma pelo clique, não aqui
+    if (F && F.pausado && !(ev.target && ev.target.nodeType === 1 && F.pausa.contains(ev.target))) retomarAuto(false);
+  }
+  ['keydown', 'pointerdown', 'touchstart', 'touchmove', 'wheel', 'focusin'].forEach(t =>
+    document.addEventListener(t, interagiu, { capture: true, passive: true }));
+  window.addEventListener('focus', interagiu);
+
+  function pausarPorInatividade() {
+    const F = fluxoAtivo();
+    if (!F) return;
+    pararAuto();
+    F.pausado = true;
+    const retomar = botao('Retomar', '', () => retomarAuto(true), { 'data-foco': 'retomar' });
+    F.pausa.replaceChildren(h('div', { class: 'faixa pausa' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '⏸'),
+      h('div', null, h('p', null, h('strong', null, 'Atualização automática pausada por inatividade.'), ' ',
+        'Os números são das ' + (S.ativ && S.ativ.em ? hms(S.ativ.em) : '') + '. "Retomar" atualiza agora e volta a atualizar a cada 30 segundos.'),
+        h('div', { class: 'acao' }, retomar))));
+  }
+  // pelo botão: atualiza na hora e anuncia; por outra interação: some a faixa e atualiza em
+  // seguida, em silêncio (com folga para o clique em "Atualizar" que começou essa interação)
+  function retomarAuto(peloBotao) {
+    const F = fluxoAtivo();
+    if (!F || !F.pausado) return;
+    ultimaInteracao = Date.now();
+    F.pausado = false;
+    const tinhaFoco = F.pausa.contains(document.activeElement);
+    F.pausa.replaceChildren();
+    if (peloBotao) {
+      // o botão "Atualizar" fica desabilitado durante a carga; o foco vai para ele depois
+      carregarFluxo('manual').then(() => { if (tinhaFoco && fluxoAtivo() === F && F.btnAtu.isConnected) F.btnAtu.focus(); });
+    } else agendarAuto(1000);
+  }
+
+  // ---------- aba Fluxo ----------
+  function montarFluxo(alvo) {
+    const a = A();
+    const per = h('select', { id: 'f-fluxo-periodo' }, PERIODOS.map(([v, t]) => h('option', { value: String(v) }, t)));
+    per.value = String(a.dias);
+    const btnAtu = botao('Atualizar', '', () => carregarFluxo('manual'));
+    const quando = h('p', { class: 'small muted quando' });
+    // anúncio só quando a própria pessoa pede (Atualizar, período); a atualização automática é silenciosa
+    const anuncio = h('p', { class: 'sr', role: 'status' });
+    const conteudo = h('div', { class: 'fluxo-conteudo' });
+    // pausa por inatividade: região viva própria, anunciada uma vez quando a faixa aparece
+    const pausa = h('div', { role: 'status' });
+    const mensal = secaoMensal();
+    const como = comoLer();
+    per.addEventListener('change', () => { a.dias = Number(per.value); carregarFluxo('periodo'); });
+    anexar(alvo, [
+      h('div', { class: 'controle' },
+        h('div', { class: 'campo' }, h('label', { for: 'f-fluxo-periodo' }, 'Período'), per), btnAtu, quando),
+      anuncio, pausa, avisoAutoria(), conteudo, mensal, como]);
+    ultimaInteracao = Date.now();
+    S.fluxoUI = { tok: S.navTok, seq: 0, per, btnAtu, quando, anuncio, pausa, pausado: false, conteudo, mensal, como };
+    carregarFluxo('inicio');
+  }
+
+  // modo: 'inicio' e 'periodo' (p_atualizacao falso, mostra "carregando"), 'manual' (falso, mantém a tela)
+  // e 'auto' (verdadeiro, a cada 30 s, silencioso)
+  async function carregarFluxo(modo) {
+    const F = S.fluxoUI;
+    if (!F || F.tok !== S.navTok) return;
+    pararAuto();
+    const a = A(), auto = modo === 'auto';
+    // quem pede (Atualizar, período, Tentar de novo) tira a pausa por inatividade
+    if (!auto && F.pausado) { F.pausado = false; F.pausa.replaceChildren(); }
+    const seq = ++F.seq, dias = a.dias;
+    if (modo === 'inicio' || modo === 'periodo' || !a.resumo) {
+      a.resumo = null; a.em = null;
+      F.quando.textContent = '';
+      F.mensal.hidden = F.como.hidden = true;
+      F.conteudo.replaceChildren(h('div', { class: 'vazio', 'aria-busy': 'true' }, 'Carregando a atividade dos agentes...'));
+    }
+    if (modo === 'manual') { F.btnAtu.disabled = true; F.btnAtu.textContent = 'Atualizando...'; }
+    let r, falha = null;
+    try { r = await rpc('atividade_resumo', { p_dias: dias, p_atualizacao: auto }); } catch (e) { falha = e; }
+    if (modo === 'manual' && F.btnAtu.isConnected) { F.btnAtu.disabled = false; F.btnAtu.textContent = 'Atualizar'; }
+    if (falha === ERRO_SESSAO) return;
+    if (S.fluxoUI !== F || F.tok !== S.navTok || seq !== F.seq) return;
+    if (!falha && negado(r)) return tratarNegadoAtividade();
+    if (falha || !r || typeof r !== 'object' || r.erro || !Array.isArray(r.agentes)) {
+      if (a.resumo) {
+        // a tela continua com os últimos números; nova tentativa no próximo ciclo
+        F.quando.textContent = 'Não foi possível atualizar às ' + hms(new Date()) + '. Os números são das ' + hms(a.em) + '.';
+        if (!auto) avisar(msgCarga('a atividade dos agentes', falha), true);
+        agendarAuto();
+        return;
+      }
+      F.conteudo.replaceChildren(erroCarga('a atividade dos agentes', falha, () => carregarFluxo('inicio')));
+      return;
+    }
+    a.resumo = r; a.em = new Date();
+    marcarAlertaFluxo(alertaDoResumo(r));
+    desenharFluxo();
+    F.quando.textContent = 'Atualizado às ' + hms(a.em);
+    if (modo === 'manual' || modo === 'periodo') F.anuncio.textContent = 'Atividade atualizada às ' + hms(a.em) + '.';
+    agendarAuto();
+  }
+
+  function alertaDoResumo(r) {
+    const al = (r && r.alertas) || {};
+    const temAviso = !!(r && r.envio && r.envio.ultimo_aviso_em);
+    return (Array.isArray(al.limite) && al.limite.length > 0)
+      || (temAviso && typeof al.dias_sem_aviso === 'number' && al.dias_sem_aviso >= LIMITE_DIAS_SEM_AVISO);
+  }
+
+  // Troca o conteúdo sem perder o foco de quem está navegando pelo teclado (a cada 30 s)
+  function trocarMantendoFoco(el, filhos) {
+    const ativo = document.activeElement;
+    const chave = ativo && el.contains(ativo) ? ativo.getAttribute('data-foco') : null;
+    el.replaceChildren();
+    anexar(el, filhos);
+    if (chave) {
+      const novo = el.querySelector('[data-foco="' + CSS.escape(chave) + '"]');
+      // o foco devolvido pelo redesenho não conta como interação (inatividade)
+      if (novo) { focoProgramatico = true; try { novo.focus({ preventScroll: true }); } finally { focoProgramatico = false; } }
+    }
+  }
+
+  // agentes do catálogo (sempre os dez, na ordem do fluxo) e, no fim, códigos desconhecidos como vieram
+  function linhasAgentes(r) {
+    const porCodigo = Object.create(null);
+    (Array.isArray(r.agentes) ? r.agentes : []).forEach(l => { if (l && typeof l.agente === 'string') porCodigo[l.agente] = l; });
+    const zero = c => ({ agente: c, execucoes: 0, ok: 0, falhou: 0, interrompido: 0, sem_sinal: 0, rodando: 0, duracao_seg: 0, com_duracao: 0, duracao_ok_seg: 0, ultima_inicio: null });
+    const out = AGENTES.map(a => porCodigo[a.codigo] || zero(a.codigo));
+    Object.keys(porCodigo).filter(c => !agenteDe(c)).sort().forEach(c => out.push(porCodigo[c]));
+    return out;
+  }
+
+  function desenharFluxo() {
+    const F = S.fluxoUI, r = A().resumo;
+    const n = (r.periodo && Number(r.periodo.dias)) || A().dias;
+    if (!(r.envio && r.envio.ultimo_aviso_em)) {
+      F.mensal.hidden = F.como.hidden = true;
+      trocarMantendoFoco(F.conteudo, [vazioNuncaAtividade()]);
+      return;
+    }
+    F.mensal.hidden = F.como.hidden = false;
+    const linhas = linhasAgentes(r);
+    const agora = (Array.isArray(r.agora) ? r.agora : []).filter(x => x && typeof x === 'object');
+    const base = dt(r.gerado_em) || A().em;
+    const soma = k => linhas.reduce((t, l) => t + num(l[k]), 0);
+    const exec = soma('execucoes');
+    const partes = [alertasEnvio(r)];
+    partes.push(h('section', { 'aria-labelledby': 'num-ativ-t' }, h('h2', { id: 'num-ativ-t', class: 'sr' }, 'Números da atividade'),
+      fileiraAtividade(linhas, agora, n)));
+    if (!exec) {
+      partes.push(h('div', { class: 'periodo-vazio' }, h('p', null, 'Nenhuma execução nos últimos ' + n + ' dias.'),
+        n !== 90 ? botao('Ver os últimos 90 dias', 'discreto', () => { A().dias = 90; F.per.value = '90'; carregarFluxo('periodo'); }, { 'data-foco': 'ver-90' }) : null));
+    }
+    partes.push(secaoAgora(agora, base));
+    partes.push(secaoAgentes(linhas, agora, n));
+    if (exec) partes.push(secaoPorProjeto(r, n));
+    trocarMantendoFoco(F.conteudo, partes);
+  }
+
+  function alertasEnvio(r) {
+    const al = (r && r.alertas) || {}, out = [];
+    const lim = Array.isArray(al.limite) ? al.limite.filter(x => x && typeof x === 'object') : [];
+    const g = lim.find(x => x.tipo === 'global');
+    if (g) {
+      out.push(faixaFixa('⚠', [h('strong', null, 'O limite geral de envio foi atingido.'), ' ',
+        'Entre ' + fDMH(g.primeira_em) + ' e ' + fDMH(g.ultima_em) + ', todos os avisos acima do limite foram recusados. Os números desse intervalo estão abaixo do real. Se o volume não era esperado, pode ser uso indevido da chave de envio: avise um administrador do painel.'
+        + (S.admin ? ' Avalie trocar a chave de envio.' : '')], 'atencao'));
+    }
+    // teto de execuções novas por dia (contrato final da fase 2): texto próprio, sem apelido nem origem
+    const dia = lim.find(x => x.tipo === 'diario');
+    if (dia) {
+      const v = num(dia.vezes);
+      out.push(faixaFixa('⚠', [h('strong', null, 'O teto diário de execuções novas foi atingido.'), ' ',
+        'Aconteceu ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(dia.ultima_em) + '. Nesses dias, as execuções que começaram depois do teto não foram registradas e os números estão abaixo do real. Se o volume não era esperado, pode ser uso indevido da chave de envio: avise um administrador do painel.'
+        + (S.admin ? ' Avalie trocar a chave de envio.' : '')], 'atencao'));
+    }
+    const porTipo = lim.filter(x => x.tipo === 'apelido' || x.tipo === 'origem');
+    if (porTipo.length) {
+      const frases = porTipo.map(x => {
+        const v = num(x.vezes);
+        return 'O limite por ' + x.tipo + ' foi atingido ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(x.ultima_em) + '.';
+      });
+      out.push(faixaFixa('⚠', [h('strong', null, 'Avisos recusados por excesso de volume.'), ' ', frases.join(' ') + ' Os avisos acima do limite não aparecem aqui.'], 'atencao'));
+    }
+    const d = al.dias_sem_aviso;
+    if (r.envio && r.envio.ultimo_aviso_em && typeof d === 'number' && d >= LIMITE_DIAS_SEM_AVISO) {
+      out.push(faixaFixa('⚠', [h('strong', null, 'Nenhum aviso chega há ' + d + ' dias.'), ' ',
+        'O último chegou em ' + fDH(r.envio.ultimo_aviso_em) + '. Se os agentes foram usados nesse tempo, o envio pode estar desligado nas máquinas ou o recebimento pode estar parado.'], 'atencao'));
+    }
+    return out;
+  }
+
+  function fileiraAtividade(linhas, agora, n) {
+    const soma = k => linhas.reduce((t, l) => t + num(l[k]), 0);
+    const exec = soma('execucoes'), ok = soma('ok'), falhou = soma('falhou'), inter = soma('interrompido'), semSinal = soma('sem_sinal');
+    const nao = falhou + inter + semSinal, terminadas = ok + nao;
+    const usados = linhas.filter(l => num(l.execucoes) > 0).length;
+    const agentesAgora = new Set(agora.map(x => x.agente)).size;
+    const dur = soma('duracao_seg'), comDur = soma('com_duracao');
+    const est = linhas.reduce((t, l) => { const e = estimativaSeg(l); return e === null ? t : t + e; }, 0);
+    const semFator = linhas.some(l => l.agente === 'cientista-de-dados' && num(l.duracao_ok_seg) > 0);
+    let complOk;
+    if (!exec) complOk = vazioTraco();
+    else if (terminadas >= MIN_TERMINADAS_PCT) complOk = Math.round(ok * 100 / terminadas) + '% das que terminaram';
+    else complOk = 'Das ' + terminadas + ' que terminaram';
+    const como = botao('Como calculamos', 'discreto', janelaComoCalculamos, { 'aria-label': 'Como calculamos a estimativa de horas de uma squad humana', 'data-foco': 'como-calculamos' });
+    return h('dl', { class: 'fileira f7' },
+      cartaoNumero('Agentes no time', fmtN(AGENTES.length), usados ? usados + (usados === 1 ? ' usado no período' : ' usados no período') : 'Nenhum usado no período'),
+      cartaoNumero('Rodando agora', fmtN(agora.length), agora.length ? 'Em ' + agentesAgora + (agentesAgora === 1 ? ' agente' : ' agentes') : 'Nenhum agente rodando',
+        agora.length ? { tipo: 'c-run', ic: '●' } : null),
+      cartaoNumero('Execuções', fmtN(exec), 'Nos últimos ' + n + ' dias'),
+      cartaoNumero('Concluídas', fmtN(ok), complOk),
+      cartaoNumero('Não concluídas', fmtN(nao), nao ? 'Falhou ' + falhou + ' · Interrompidas ' + inter + ' · Sem sinal ' + semSinal : 'Nenhuma',
+        nao ? null : { tipo: 'c-ok', ic: '✓' }),
+      cartaoNumero('Horas de trabalho dos agentes', fDur(dur), comDur ? 'Média de ' + fDur(dur / comDur) + ' por execução' : vazioTraco(), { texto: true }),
+      cartaoNumero('Horas de uma squad humana (estimativa)', fDur(est),
+        [semFator ? h('span', { class: 'bloco' }, 'Sem o Cientista de dados, que não tem fator. ') : null, como], { texto: true }));
+  }
+
+  function janelaComoCalculamos() {
+    const j = janela('Como calculamos as horas de uma squad humana');
+    const fechar = botao('Fechar', 'p', () => j.close());
+    j.trocar('Como calculamos as horas de uma squad humana',
+      h('p', null, TEXTO_ESTIMATIVA),
+      h('p', null, 'Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.'),
+      h('table', { class: 'fatores' },
+        h('caption', { class: 'sr' }, 'Fator de cada papel'),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Papel'), h('th', { scope: 'col', class: 'n' }, 'Fator'))),
+        h('tbody', null, AGENTES.map(a => h('tr', null, h('td', null, a.nome),
+          h('td', { class: 'n' }, a.fator ? '× ' + a.fator : 'sem fator: fica fora da soma (sem estimativa)'))))),
+      h('div', { class: 'botoes' }, fechar));
+    fechar.focus();
+  }
+
+  function secaoAgora(agora, base) {
+    const minDesde = v => { const d = dt(v); return d && base ? Math.max(0, Math.floor((base.getTime() - d.getTime()) / 60000)) : null; };
+    const desde = x => {
+      const m = minDesde(x.inicio);
+      if (m === null) return vazioTraco();
+      const ha = 'desde ' + fHora(x.inicio) + ' (há ' + fDur(m * 60) + ')';
+      return m >= 120 ? [ha + ' ', h('span', { 'aria-hidden': 'true' }, '⏱ '), '(sem aviso de fim ainda)'] : ha;
+    };
+    return h('section', { 'aria-labelledby': 'agora-t' }, h('h2', { id: 'agora-t', class: 'titulo-secao' }, 'Agora'),
+      agora.length
+        ? h('div', { class: 'tabela' }, h('table', { class: 'resp' },
+          h('caption', { class: 'sr' }, 'Agentes rodando agora'),
+          h('thead', null, h('tr', null, ['Agente', 'Projeto', 'Desde'].map(t => h('th', { scope: 'col' }, t)))),
+          // só agente, projeto e início: o "agora" nunca mostra apelido (1.1.2), mesmo que o servidor mande
+          h('tbody', null, agora.map(x => h('tr', null,
+            h('td', { 'data-r': 'Agente' }, h('span', { class: 'ponto', 'aria-hidden': 'true' }), h('strong', null, nomeAgente(x.agente))),
+            h('td', { 'data-r': 'Projeto' }, celProjeto(x, false)),
+            h('td', { 'data-r': 'Desde' }, desde(x)))))))
+        : h('p', { class: 'muted' }, 'Nenhum agente rodando agora.'));
+  }
+
+  function secaoAgentes(linhas, agora, n) {
+    const usados = linhas.filter(l => num(l.execucoes) > 0);
+    const maxE = usados.reduce((m, l) => Math.max(m, num(l.execucoes)), 0);
+    const comBarra = usados.length >= 2;
+    const rodandoDe = c => agora.filter(x => x.agente === c).length;
+    return h('section', { 'aria-labelledby': 'agentes-t' },
+      h('h2', { id: 'agentes-t', class: 'titulo-secao' }, 'Agentes ', h('span', { class: 'muted small' }, 'nos últimos ' + n + ' dias')),
+      h('ul', { class: 'agentes' }, linhas.map(l => h('li', null, cartaoAgente(l, rodandoDe(l.agente), comBarra ? maxE : 0, n)))));
+  }
+
+  function cartaoAgente(l, rodando, maxE, n) {
+    const cat = agenteDe(l.agente);
+    const e = num(l.execucoes), ok = num(l.ok), nao = num(l.falhou) + num(l.interrompido) + num(l.sem_sinal);
+    const comDur = num(l.com_duracao), dur = num(l.duracao_seg);
+    const est = estimativaSeg(l);
+    const nome = cat ? cat.nome : String(l.agente);
+    const tempo = 'Tempo: ' + fDur(dur) + (comDur ? ' · média ' + fDur(dur / comDur) : '');
+    const estTxt = 'Estimativa de squad humana: ' + (est === null ? 'sem estimativa' : fDur(est));
+    const rotulo = nome + ': ' + e + (e === 1 ? ' execução' : ' execuções') + ' nos últimos ' + n + ' dias, ' + ok + ' concluídas, ' + nao + ' não concluídas'
+      + (rodando ? ', ' + rodando + ' rodando agora' : '') + '. ' + estTxt + '. Ver as execuções.';
+    const a = h('a', { class: 'ag' + (rodando ? ' rodando' : '') + (e ? '' : ' zero'), href: '#/registro', 'aria-label': rotulo, 'data-foco': 'ag-' + l.agente });
+    a.addEventListener('click', ev => {
+      ev.preventDefault();
+      // Registro já filtrado pelo agente e pelo período do Fluxo; o resto volta ao padrão (sem apelido)
+      S.reg = Object.assign(regPadrao(), { agente: String(l.agente), dias: A().dias });
+      ir('#/registro');
+    });
+    const barra = maxE && e ? h('div', { class: 'barra', 'aria-hidden': 'true' }, h('i')) : null;
+    if (barra) barra.firstChild.style.width = Math.max(4, Math.round(e * 100 / maxE)) + '%';
+    anexar(a, [
+      h('span', { class: 'nome' }, nome),
+      cat ? h('span', { class: 'apoio' }, cat.apoio) : h('span', { class: 'apoio' }, h('span', { class: 'mono' }, String(l.agente)), ' · Agente fora da lista desta página'),
+      rodando ? h('span', { class: 'luz' }, rodando > 1 ? 'Rodando: ' + rodando : 'Rodando') : h('span', { class: 'parado' }, 'Parado'),
+      h('dl', null,
+        h('div', null, h('dt', null, 'Execuções'), h('dd', null, fmtN(e))),
+        h('div', null, h('dt', null, 'Concluídas'), h('dd', null, fmtN(ok))),
+        h('div', null, h('dt', null, 'Não concluídas'), h('dd', null, fmtN(nao)))),
+      barra,
+      h('span', { class: 'resumo-cel' }, fmtN(e) + (e === 1 ? ' execução · ' : ' execuções · ') + fDur(dur), h('br'), 'Concluídas ' + ok + ' · Não concluídas ' + nao),
+      h('span', { class: 'small tempo' }, tempo),
+      h('span', { class: 'small est' }, estTxt),
+      h('span', { class: 'small ult' }, e && l.ultima_inicio ? 'Última: ' + dataCurta(l.ultima_inicio) : 'Nenhuma execução no período'),
+      h('span', { class: 'ver', 'aria-hidden': 'true' }, 'Ver as execuções →')]);
+    return a;
+  }
+
+  function secaoPorProjeto(r, n) {
+    const ps = (Array.isArray(r.projetos) ? r.projetos : []).filter(x => x && typeof x === 'object' && num(x.execucoes) > 0);
+    if (!ps.length) return null;
+    const especiais = ps.filter(x => PROJ_ESPECIAL.indexOf(x.projeto) >= 0).map(x => x.projeto);
+    const notas = [];
+    if (especiais.indexOf('(outro)') >= 0) notas.push(h('p', null, '(outro): o agente rodou numa pasta que não está cadastrada em nenhum projeto.'));
+    if (especiais.indexOf('(sem projeto)') >= 0) notas.push(h('p', null, '(sem projeto): o agente rodou fora de uma pasta de projeto (pasta pessoal, raiz ou temporária).'));
+    if (notas.length && S.admin) notas.push(h('p', null, 'Para um projeto aparecer pelo nome, cadastre a pasta dele em Administração › Projetos. Vale para as execuções que chegarem depois. ',
+      h('a', { href: '#/admin/projetos' }, 'Ir aos projetos')));
+    return h('section', { 'aria-labelledby': 'projetos-ativ-t' },
+      h('h2', { id: 'projetos-ativ-t', class: 'titulo-secao' }, 'Por projeto ', h('span', { class: 'muted small' }, 'nos últimos ' + n + ' dias')),
+      h('div', { class: 'tabela' }, h('table', { class: 'resp' },
+        h('caption', { class: 'sr' }, 'Execuções por projeto'),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Projeto'),
+          ['Execuções', 'Concluídas', 'Não concluídas', 'Tempo'].map(t => h('th', { scope: 'col', class: 'n' }, t)), h('th', { scope: 'col' }, 'Última'))),
+        h('tbody', null, ps.map(x => h('tr', null,
+          h('td', { 'data-r': 'Projeto' }, celProjeto(x, true)),
+          h('td', { 'data-r': 'Execuções', class: 'n' }, fmtN(num(x.execucoes))),
+          h('td', { 'data-r': 'Concluídas', class: 'n' }, fmtN(num(x.ok))),
+          h('td', { 'data-r': 'Não concluídas', class: 'n' }, fmtN(num(x.nao_concluidas))),
+          h('td', { 'data-r': 'Tempo', class: 'n' }, fDur(x.duracao_seg)),
+          h('td', { 'data-r': 'Última' }, x.ultima_inicio ? dataCurta(x.ultima_inicio) : vazioTraco())))))),
+      notas.length ? h('div', { class: 'nota' }, notas) : null);
+  }
+
+  // Totais por mês (5.7): só ao clicar, porque cada chamada fica registrada
+  function secaoMensal() {
+    const a = A();
+    const area = h('div');
+    const sec = h('section', { 'aria-labelledby': 'mensal-t', hidden: true },
+      h('h2', { id: 'mensal-t', class: 'titulo-secao' }, 'Totais por mês'),
+      h('p', { class: 'muted small' }, 'Depois de 90 dias, cada execução vira só um número no total do mês, por agente, sem apelido e sem projeto.'),
+      area);
+    const mostrarBotao = () => area.replaceChildren(botao('Mostrar os totais por mês', '', carregar));
+    async function carregar() {
+      const tok = S.navTok;
+      area.replaceChildren(h('div', { class: 'vazio', 'aria-busy': 'true', role: 'status' }, 'Carregando os totais por mês...'));
+      let r;
+      try { r = await rpc('atividade_mensal'); } catch (e) {
+        if (e === ERRO_SESSAO) return;
+        area.replaceChildren(erroCarga('os totais por mês', e, carregar)); return;
+      }
+      if (tok !== S.navTok) return;
+      if (negado(r)) return tratarNegadoAtividade();
+      if (!r || !Array.isArray(r.meses)) { area.replaceChildren(erroCarga('os totais por mês', null, carregar)); return; }
+      a.mensal = r.meses.filter(x => x && typeof x === 'object' && /^\d{4}-\d{2}$/.test(String(x.mes)));
+      desenhar(true);
+    }
+    function desenhar(focar) {
+      const ms = a.mensal;
+      if (!ms.length) { area.replaceChildren(h('p', { class: 'muted' }, 'Ainda não há totais por mês.')); return; }
+      const desconhecidos = [...new Set(ms.map(x => x.agente).filter(c => !agenteDe(c)))].sort();
+      const sel = h('select', { id: 'f-mensal-agente' }, h('option', { value: '' }, 'Todos os agentes'),
+        AGENTES.map(x => h('option', { value: x.codigo }, x.nome)), desconhecidos.map(c => h('option', { value: String(c) }, String(c))));
+      sel.value = a.mensalAgente;
+      if (sel.value !== a.mensalAgente) { a.mensalAgente = ''; sel.value = ''; }
+      const tab = h('div');
+      const tabela = () => {
+        const linhas = ms.filter(x => !a.mensalAgente || x.agente === a.mensalAgente);
+        const porMes = new Map();
+        linhas.forEach(x => {
+          const m = porMes.get(x.mes) || { mes: x.mes, parcial: false, execucoes: 0, ok: 0, nao: 0, dur: 0 };
+          m.parcial = m.parcial || x.parcial === true;
+          m.execucoes += num(x.execucoes); m.ok += num(x.ok); m.nao += num(x.nao_concluidas); m.dur += num(x.duracao_seg);
+          porMes.set(x.mes, m);
+        });
+        const meses = [...porMes.values()].sort((p, q) => (p.mes < q.mes ? 1 : -1)).slice(0, 12);
+        if (!meses.length) { tab.replaceChildren(h('p', { class: 'muted' }, 'Nenhuma execução deste agente nos últimos 12 meses.')); return; }
+        const rotMes = m => MESES[Number(m.slice(5, 7)) - 1] + '/' + m.slice(0, 4);
+        tab.replaceChildren(h('div', { class: 'tabela' }, h('table', { class: 'resp' },
+          h('caption', { class: 'sr' }, 'Totais por mês'),
+          h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Mês'), ['Execuções', 'Concluídas', 'Não concluídas', 'Tempo'].map(t => h('th', { scope: 'col', class: 'n' }, t)))),
+          h('tbody', null, meses.map(m => h('tr', null,
+            h('td', { 'data-r': 'Mês' }, rotMes(m.mes) + (m.parcial ? ' (até hoje)' : '')),
+            h('td', { 'data-r': 'Execuções', class: 'n' }, fmtN(m.execucoes)),
+            h('td', { 'data-r': 'Concluídas', class: 'n' }, fmtN(m.ok)),
+            h('td', { 'data-r': 'Não concluídas', class: 'n' }, fmtN(m.nao)),
+            h('td', { 'data-r': 'Tempo', class: 'n' }, fDur(m.dur))))))));
+      };
+      sel.addEventListener('change', () => { a.mensalAgente = sel.value; tabela(); });
+      area.replaceChildren(h('div', { class: 'campo campo-curto' }, h('label', { for: 'f-mensal-agente' }, 'Agente'), sel), tab);
+      tabela();
+      if (focar) sel.focus();
+    }
+    if (a.mensal) desenhar(false); else mostrarBotao();
+    return sec;
+  }
+
+  function comoLer() {
+    return h('details', { class: 'criterios como', hidden: true }, h('summary', null, 'Como ler estes números'),
+      h('ul', null,
+        h('li', null, 'Execução é uma vez em que um agente do plugin trabalhou, do aviso de início ao aviso de fim.'),
+        h('li', null, 'O tempo é medido pelo relógio do servidor, do início ao fim. Inclui a espera por ferramentas; não é tempo de trabalho de uma pessoa.'),
+        h('li', null, 'Só entram as máquinas com o envio ligado. Avisos recusados por limite de volume não entram.'),
+        h('li', null, 'Execução sem aviso de fim por mais de 3 horas passa a "Sem sinal": a máquina pode ter dormido, a sessão pode ter caído ou o aviso de fim não chegou. Ela não entra no tempo.'),
+        h('li', null, 'Interrompida quer dizer que a execução foi parada antes do fim, muitas vezes pela própria pessoa.'),
+        h('li', null, 'As horas de uma squad humana são uma estimativa por papel, não uma medição: veja "Como calculamos".'),
+        h('li', null, 'Esta aba se atualiza sozinha a cada 30 segundos enquanto está aberta e visível. Depois de 15 minutos sem nenhum uso da página, a atualização pausa até você voltar a usá-la.'),
+        h('li', null, 'O detalhe de cada execução fica guardado por 90 dias. Depois, só os totais por mês e por agente.')));
+  }
+
+  // ---------- aba Registro ----------
+  const seloExec = s => h('span', { class: 'selo x-' + (SIT_EXEC[s] ? s : 'sem_sinal') },
+    h('span', { 'aria-hidden': 'true' }, SIT_EXEC[s] ? SIT_EXEC[s][1] : '•'), SIT_EXEC[s] ? SIT_EXEC[s][0] : String(s || ''));
+  function regEhPadrao(f) {
+    const p = regPadrao();
+    return f.dias === p.dias && !f.agente && !f.projeto && !f.apelido && f.sit.size === SIT_EXEC_ORDEM.length;
+  }
+  function regAtivos(f) {
+    let n = 0;
+    if (f.dias !== 30) n++;
+    if (f.agente) n++;
+    if (f.projeto) n++;
+    if (f.sit.size !== SIT_EXEC_ORDEM.length) n++;
+    if (f.apelido) n++;
+    return n;
+  }
+  // projetos do filtro, sem chamada própria: os do gestor, os que vieram com as execuções
+  // (projetos_90_dias da primeira página, para quem abre #/registro direto) e os do último Fluxo
+  function projetosDoFiltro() {
+    const vistos = new Map();
+    const add = (id, nome) => { if (typeof id === 'string' && id && !vistos.has(id)) vistos.set(id, typeof nome === 'string' && nome ? nome : id); };
+    ((S.meus && S.meus.projetos) || []).forEach(p => add(p.id, p.nome));
+    (S.regProjetos || []).forEach(p => add(p.projeto, p.projeto_nome));
+    const r = S.ativ && S.ativ.resumo;
+    if (r && Array.isArray(r.projetos_90_dias)) r.projetos_90_dias.forEach(p => p && add(p.projeto, p.projeto_nome));
+    if (S.reg && S.reg.projeto) add(S.reg.projeto, S.reg.projeto);
+    const cad = [...vistos.entries()].filter(([id]) => PROJ_ESPECIAL.indexOf(id) < 0)
+      .sort((p, q) => String(p[1]).localeCompare(String(q[1]), 'pt-BR'));
+    return cad.concat(PROJ_ESPECIAL.map(x => [x, x]));
+  }
+  function agentesDoFiltro() {
+    const out = AGENTES.map(a => [a.codigo, a.nome]);
+    const r = S.ativ && S.ativ.resumo;
+    const extra = new Set();
+    if (r && Array.isArray(r.agentes)) r.agentes.forEach(l => { if (l && typeof l.agente === 'string' && !agenteDe(l.agente)) extra.add(l.agente); });
+    if (S.reg && S.reg.agente && !agenteDe(S.reg.agente)) extra.add(S.reg.agente);
+    return out.concat([...extra].sort().map(c => [c, c]));
+  }
+
+  function montarRegistro(alvo) {
+    const f = R();
+    const RU = { tok: S.navTok, seq: 0, linhas: [], proximo: null, temMais: false, total: null, em: null, comApelido: false };
+    const sel = (id, opcoes, valor) => { const s = h('select', { id }, opcoes.map(([v, t]) => h('option', { value: String(v) }, t))); s.value = String(valor); return s; };
+    const per = sel('f-reg-periodo', PERIODOS, f.dias);
+    const ag = sel('f-reg-agente', [['', 'Todos os agentes']].concat(agentesDoFiltro()), f.agente);
+    const pj = sel('f-reg-projeto', [['', 'Todos os projetos']].concat(projetosDoFiltro()), f.projeto);
+    // refaz as opções quando a resposta traz projetos novos, sem mudar a escolha nem o foco
+    const refazerProjetos = () => {
+      const ops = [['', 'Todos os projetos']].concat(projetosDoFiltro());
+      const atuais = [...pj.options].map(o => o.value + '\u0000' + o.textContent).join('\u0001');
+      if (ops.map(([v, t]) => v + '\u0000' + t).join('\u0001') === atuais) return;
+      const valor = pj.value;
+      pj.replaceChildren(...ops.map(([v, t]) => h('option', { value: String(v) }, t)));
+      pj.value = valor;
+    };
+    per.addEventListener('change', () => { f.dias = Number(per.value); carregar(); });
+    ag.addEventListener('change', () => { f.agente = ag.value; carregar(); });
+    pj.addEventListener('change', () => { f.projeto = pj.value; carregar(); });
+    const ficha = s => {
+      const inp = h('input', { type: 'checkbox', checked: f.sit.has(s) });
+      inp.addEventListener('change', () => { if (inp.checked) f.sit.add(s); else f.sit.delete(s); carregar(); });
+      return h('label', { class: 'ficha' }, inp, h('span', null, SIT_EXEC[s][0]));
+    };
+    const cApelido = campoTexto('Apelido (exato)', { type: 'text', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', maxlength: '40', value: f.apelido },
+      'Use só para atender o pedido do próprio titular ou para conferir se uma instalação está enviando. Escreva o apelido como foi configurado no plugin (maiúsculas e minúsculas não fazem diferença).');
+    const formApelido = h('form', { novalidate: true, class: 'form-apelido' }, cApelido, h('button', { type: 'submit', class: 'btn' }, 'Filtrar'));
+    formApelido.addEventListener('submit', ev => {
+      ev.preventDefault();
+      const v = cApelido.input.value.trim();
+      if (v && !RE_APELIDO.test(v)) {
+        cApelido.erro('Use até 40 letras sem acento, números, ponto, hífen ou sublinhado, sem espaço, começando por letra ou número.');
+        cApelido.input.focus();
+        return;
+      }
+      cApelido.erro('');
+      cApelido.input.value = v;
+      f.apelido = v;
+      carregar();
+    });
+    const filtros = h('div', { class: 'filtros' + (f.aberto ? '' : ' recolhido'), id: 'filtros-reg' },
+      h('div', { class: 'campo' }, h('label', { for: 'f-reg-periodo' }, 'Período'), per),
+      h('div', { class: 'campo' }, h('label', { for: 'f-reg-agente' }, 'Agente'), ag),
+      h('div', { class: 'campo' }, h('label', { for: 'f-reg-projeto' }, 'Projeto'), pj),
+      h('fieldset', null, h('legend', null, 'Situação'), h('div', { class: 'fichas' }, SIT_EXEC_ORDEM.map(ficha))),
+      formApelido);
+    const botFiltros = h('button', { type: 'button', class: 'btn botao-filtros', 'aria-expanded': String(!!f.aberto), 'aria-controls': 'filtros-reg' });
+    botFiltros.addEventListener('click', () => {
+      f.aberto = !f.aberto;
+      filtros.classList.toggle('recolhido', !f.aberto);
+      botFiltros.setAttribute('aria-expanded', String(f.aberto));
+    });
+    const limpar = botao('Limpar filtros', 'discreto', () => limparTudo());
+    const faixaApelido = h('div');
+    const contador = h('p', { class: 'contador', 'aria-live': 'polite' });
+    const lista = h('div');
+    const blocoFiltros = h('div', null, h('div', { class: 'botoes' }, botFiltros), filtros, h('div', null, limpar));
+    anexar(alvo, [h('h2', { class: 'titulo-secao primeiro' }, 'Registro de execuções'), avisoAutoria(), blocoFiltros, faixaApelido, contador, lista]);
+
+    function limparTudo() {
+      S.reg = Object.assign(regPadrao(), { aberto: f.aberto });
+      alvo.replaceChildren();
+      montarRegistro(alvo);
+    }
+    function tirarApelido() {
+      f.apelido = ''; cApelido.input.value = ''; cApelido.erro('');
+      carregar();
+      cApelido.input.focus();
+    }
+    function cabecalhos() {
+      limpar.hidden = regEhPadrao(f);
+      botFiltros.textContent = 'Filtros (' + regAtivos(f) + ' ativos)';
+      faixaApelido.replaceChildren();
+      if (f.apelido) {
+        const acoes = h('div', { class: 'acao' }, botao('Tirar o filtro de apelido', 'discreto', tirarApelido),
+          S.admin ? botao('Apagar as execuções deste apelido', 'perigo', () => janelaApagarApelido(f.apelido, () => carregar())) : null);
+        faixaApelido.append(h('div', { class: 'faixa' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, 'ℹ'),
+          h('div', null, h('p', null, 'Mostrando só as execuções com o apelido ', h('strong', null, f.apelido),
+            '. Este filtro serve para atender o titular ou conferir uma instalação, não para acompanhar uma pessoa. A consulta fica registrada.'), acoes)));
+      }
+    }
+    function textoContador() {
+      // com apelido, nenhuma contagem (1.1.3), nem que o servidor mande o total
+      if (f.apelido) return 'Execuções com o apelido ' + f.apelido + ', da mais recente para a mais antiga.';
+      if (typeof RU.total === 'number') return 'Mostrando ' + fmtN(RU.linhas.length) + ' de ' + fmtN(RU.total) + (RU.total === 1 ? ' execução' : ' execuções');
+      return 'Mostrando ' + fmtN(RU.linhas.length) + (RU.linhas.length === 1 ? ' execução' : ' execuções');
+    }
+    // a coluna Apelido só existe com o filtro de apelido aplicado na consulta que trouxe as linhas
+    function linha(x) {
+      const fimMesmoDia = x.fim && x.inicio && fData(x.fim) === fData(x.inicio);
+      let dur;
+      if (x.situacao === 'rodando') {
+        const d = dt(x.inicio), base = RU.em;
+        dur = d ? 'há ' + fDur(Math.max(0, Math.floor((base.getTime() - d.getTime()) / 60000)) * 60) : vazioTraco();
+      } else if (x.situacao === 'sem_sinal' || x.duracao_seg === null || x.duracao_seg === undefined) dur = vazioTraco();
+      else dur = fDur(x.duracao_seg);
+      const fim = x.situacao === 'rodando' || x.situacao === 'sem_sinal' || !x.fim ? vazioTraco() : (fimMesmoDia ? fHora(x.fim) : fDMH(x.fim));
+      return h('tr', { tabindex: '-1' },
+        h('td', { 'data-r': 'Início' }, x.inicio ? fDMH(x.inicio) : vazioTraco()),
+        h('td', { 'data-r': 'Agente' }, nomeAgente(x.agente)),
+        h('td', { 'data-r': 'Projeto' }, celProjeto(x, false)),
+        RU.comApelido ? h('td', { 'data-r': 'Apelido' }, typeof x.apelido === 'string' && x.apelido ? x.apelido : h('span', { class: 'muted' }, 'sem apelido')) : null,
+        h('td', { 'data-r': 'Situação' }, seloExec(x.situacao)),
+        h('td', { 'data-r': 'Duração' }, dur),
+        h('td', { 'data-r': 'Fim' }, fim));
+    }
+    function desenharLista(novasDesde) {
+      contador.textContent = textoContador();
+      if (!RU.linhas.length) {
+        contador.textContent = '';
+        const r = S.ativ && S.ativ.resumo;
+        if (regEhPadrao(f) && r && r.envio && !r.envio.ultimo_aviso_em) {
+          blocoFiltros.hidden = true;
+          lista.replaceChildren(vazioNuncaAtividade());
+          return;
+        }
+        if (f.apelido) {
+          lista.replaceChildren(vazio('Nenhuma execução com o apelido ' + f.apelido + ' neste período e com estes filtros. Confira a grafia ou escolha os últimos 90 dias.',
+            botao('Tirar o filtro de apelido', '', tirarApelido)));
+        } else if (regEhPadrao(f)) {
+          lista.replaceChildren(vazio('Nenhuma execução nos últimos ' + f.dias + ' dias.',
+            botao('Ver os últimos 90 dias', '', () => { f.dias = 90; per.value = '90'; carregar(); })));
+        } else lista.replaceChildren(vazio('Nenhuma execução com estes filtros.', botao('Limpar filtros', '', limparTudo)));
+        return;
+      }
+      blocoFiltros.hidden = false;
+      let corpo = lista.querySelector('tbody');
+      if (novasDesde === undefined || !corpo) {
+        corpo = h('tbody');
+        lista.replaceChildren(h('div', { class: 'tabela' }, h('table', { class: 'resp reg' },
+          h('caption', { class: 'sr' }, 'Execuções, da mais recente para a mais antiga'),
+          h('thead', null, h('tr', null, ['Início', 'Agente', 'Projeto'].concat(RU.comApelido ? ['Apelido'] : [], ['Situação', 'Duração', 'Fim']).map(t => h('th', { scope: 'col' }, t)))),
+          corpo)));
+        RU.linhas.forEach(x => corpo.append(linha(x)));
+      } else RU.linhas.slice(novasDesde).forEach(x => corpo.append(linha(x)));
+      const velho = lista.querySelector('.mais');
+      if (velho) velho.remove();
+      if (RU.temMais) {
+        const mais = botao('Mostrar mais 100', 'mais', () => ocupado(mais, 'Carregando...', () => carregar(true)));
+        lista.append(mais);
+      }
+      if (novasDesde !== undefined) { const tr = corpo.children[novasDesde]; if (tr) tr.focus(); }
+    }
+    async function carregar(mais) {
+      if (RU.tok !== S.navTok) return;
+      cabecalhos();
+      const seq = ++RU.seq;
+      if (!f.sit.size) {
+        // nenhuma situação marcada: nada a pedir ao servidor
+        RU.linhas = []; RU.temMais = false; RU.total = 0;
+        desenharLista();
+        return;
+      }
+      if (!mais) { contador.textContent = ''; lista.replaceChildren(h('div', { class: 'vazio', 'aria-busy': 'true' }, 'Carregando as execuções...')); }
+      const args = {
+        p_dias: f.dias, p_agente: f.agente || null, p_projeto: f.projeto || null,
+        p_situacoes: f.sit.size === SIT_EXEC_ORDEM.length ? null : SIT_EXEC_ORDEM.filter(s => f.sit.has(s)),
+        p_apelido: f.apelido || null, p_cursor: mais ? RU.proximo : null, p_limite: 100
+      };
+      let r;
+      try { r = await rpc('atividade_execucoes', args); } catch (e) {
+        if (e === ERRO_SESSAO || RU.tok !== S.navTok || seq !== RU.seq) return;
+        if (mais) { avisar(msgCarga('mais execuções', e), true); return; }
+        lista.replaceChildren(erroCarga('as execuções', e, () => carregar())); return;
+      }
+      if (RU.tok !== S.navTok || seq !== RU.seq) return;
+      if (negado(r)) return tratarNegadoAtividade();
+      if (r && r.erro === 'dados_invalidos' && f.apelido) {
+        // o servidor recusou o apelido: a lista volta sem o filtro e o campo mostra o erro
+        f.apelido = '';
+        carregar();
+        cApelido.erro('O apelido não está num formato aceito. Confira a grafia.');
+        cApelido.input.focus();
+        return;
+      }
+      if (!r || typeof r !== 'object' || r.erro || !Array.isArray(r.execucoes)) {
+        if (mais) { avisar(msgCarga('mais execuções', null), true); return; }
+        lista.replaceChildren(erroCarga('as execuções', null, () => carregar())); return;
+      }
+      RU.em = new Date();
+      if (!mais) RU.comApelido = !!args.p_apelido;
+      if (Array.isArray(r.projetos_90_dias)) {
+        S.regProjetos = r.projetos_90_dias.filter(p => p && typeof p === 'object' && typeof p.projeto === 'string')
+          .map(p => ({ projeto: p.projeto, projeto_nome: typeof p.projeto_nome === 'string' ? p.projeto_nome : null }));
+        refazerProjetos();
+      }
+      // sem o filtro de apelido, nenhuma linha guarda o apelido, nem que o servidor mande (segunda trava)
+      const novas = r.execucoes.filter(x => x && typeof x === 'object').map(x => (RU.comApelido ? x : Object.assign({}, x, { apelido: undefined })));
+      const antes = mais ? RU.linhas.length : undefined;
+      RU.linhas = mais ? RU.linhas.concat(novas) : novas;
+      RU.temMais = r.tem_mais === true && typeof r.proximo === 'string' && r.proximo !== '';
+      RU.proximo = RU.temMais ? r.proximo : null;
+      if (!mais) RU.total = f.apelido ? null : (typeof r.total === 'number' ? r.total : null);
+      desenharLista(antes);
+    }
+    carregar();
+  }
+
+  // Apagar as execuções de um apelido (7.3): só administrador, a pedido do titular. Nenhuma quantidade.
+  function janelaApagarApelido(apelido, depois) {
+    const tit = 'Apagar as execuções de ' + apelido + '?';
+    const j = janela(tit);
+    const msg = h('div', { class: 'msg-erro', role: 'alert' });
+    const idMotivo = novoId('motivo');
+    const cConf = campoTexto('Para confirmar, digite o apelido', { type: 'text', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', maxlength: '40' });
+    const ok = botao('Apagar as execuções', 'perigo', () => ocupado(ok, 'Apagando...', async () => {
+      msg.textContent = '';
+      let r;
+      try { r = await rpc('adm_atividade_apagar_apelido', { p_apelido: apelido }, true); } catch (e) {
+        if (e === ERRO_SESSAO) { j.close(); return; }
+        msg.textContent = msgGravar('apagar as execuções', e); return;
+      }
+      if (negado(r)) { j.close(); return tratarNegado('admin'); }
+      if (r && r.ok === true) { j.close(); avisar('Execuções do apelido ' + apelido + ' apagadas.'); depois(); return; }
+      if (r && r.ok === false) { msg.textContent = 'Nenhuma execução com este apelido para apagar. Confira a grafia.'; return; }
+      if (r && r.erro === 'dados_invalidos') { msg.textContent = 'O apelido não está num formato aceito. Confira a grafia.'; return; }
+      msg.textContent = msgGravar('apagar as execuções', null);
+    }), { disabled: true, 'aria-describedby': idMotivo });
+    const motivo = h('p', { class: 'small muted', id: idMotivo }, 'Digite o apelido exatamente como no filtro.');
+    const igual = () => cConf.input.value.trim().toLowerCase() === apelido.trim().toLowerCase();
+    cConf.input.addEventListener('input', () => {
+      const bate = igual();
+      ok.disabled = !bate;
+      motivo.hidden = bate;
+    });
+    j.trocar(tit,
+      h('p', null, 'Apaga todas as execuções guardadas com este apelido, dos últimos 90 dias, em todos os agentes, projetos e situações (os outros filtros não valem aqui). Os totais por mês já fechados não têm apelido e não mudam. Não dá para desfazer.'),
+      faixa('atencao', '⚠', 'Atenda só a pedido de quem usa este apelido. Os registros não têm prova de autoria: apagar não confirma nem nega que as execuções sejam dessa pessoa.'),
+      cConf, motivo, msg,
+      h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => j.close())));
+    cConf.input.focus();
   }
 
   // ---------------------------------------------------------------------
@@ -1347,17 +2242,81 @@
     if (tok !== S.navTok) return;
     if (negado(r)) return tratarNegado('admin');
     S.admProjetos = (r && r.projetos) || [];
+    // estado da atividade na vitrine: do próprio adm_projetos; sem o campo (contrato antigo), da vitrine()
+    const vitAtiv = r && typeof r.vitrine_atividade === 'boolean' ? r.vitrine_atividade : null;
     const copiaDe = id => { const m = ((S.meus && S.meus.projetos) || []).find(p => p.id === id); return m ? m.copia : null; };
     const cadastrar = botao('Cadastrar projeto', 'p', () => formProjeto(null, () => admProjetos(alvo)));
     if (!S.admProjetos.length) {
-      alvo.replaceChildren(cadastrar, vazio('Nenhum projeto cadastrado. Clique em Cadastrar projeto para ligar o primeiro repositório.'));
+      alvo.replaceChildren(cadastrar, vazio('Nenhum projeto cadastrado. Clique em Cadastrar projeto para ligar o primeiro repositório.'), secaoVitrineAtividade(vitAtiv));
       return;
     }
+    const linhaPastas = p => {
+      if (!Array.isArray(p.pastas)) return null;
+      if (!p.pastas.length) return h('div', { class: 'small linha-alerta' }, h('span', { 'aria-hidden': 'true' }, '⚠'), 'Nenhuma pasta: a atividade deste projeto aparece como (outro).');
+      return h('div', { class: 'small' }, 'Pastas: ' + p.pastas.map(String).join(', '));
+    };
     (alvo.replaceChildren(), anexar(alvo, [cadastrar, h('ul', { class: 'lista-proj' }, S.admProjetos.map(p => h('li', null,
       h('div', null, h('div', null, h('strong', null, p.nome), p.ativo ? null : [' ', h('span', { class: 'selo m-desat' }, 'Inativo')]),
-        h('div', { class: 'mono small muted' }, p.id), h('div', { class: 'small' }, linhaCopia(copiaDe(p.id)))),
+        h('div', { class: 'mono small muted' }, p.id), h('div', { class: 'small' }, linhaCopia(copiaDe(p.id))), linhaPastas(p)),
       chaveVitrine(p),
-      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome }))))]));
+      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome })))), secaoVitrineAtividade(vitAtiv)]));
+  }
+
+  // Atividade dos agentes na vitrine pública (fase 2): liga e desliga para todos os projetos.
+  // O estado atual vem de adm_projetos().vitrine_atividade; se o campo não vier (contrato
+  // antigo), da própria vitrine() (a chave "atividade" só aparece quando ligada).
+  function secaoVitrineAtividade(inicial) {
+    const area = h('div');
+    const sec = h('section', { 'aria-labelledby': 'vit-ativ-t', class: 'vitrine-ativ' },
+      h('h2', { id: 'vit-ativ-t', class: 'titulo-secao' }, 'Atividade dos agentes na vitrine pública'),
+      h('p', { class: 'small muted' }, 'Quando ligada, a página pública mostra, por agente, quantos estão rodando agora e quantas execuções houve hoje. Sem pessoa, apelido, projeto nem horário.'),
+      area);
+    async function ler() {
+      const tok = S.navTok;
+      area.replaceChildren(h('p', { class: 'small muted', 'aria-busy': 'true' }, 'Conferindo a vitrine pública...'));
+      let r;
+      try { r = await rpc('vitrine'); } catch (e) {
+        if (e === ERRO_SESSAO) return;
+        area.replaceChildren(h('div', { role: 'alert' }, h('p', null, msgCarga('a situação da vitrine', e)), botao('Tentar de novo', '', ler)));
+        return;
+      }
+      if (tok !== S.navTok) return;
+      desenhar(!!(r && typeof r === 'object' && r.atividade && typeof r.atividade === 'object'));
+    }
+    function desenhar(ligada) {
+      const estado = h('span', null, ligada ? 'Sim' : 'Não');
+      const sw = h('button', { type: 'button', role: 'switch', class: 'switch', 'aria-checked': String(ligada) },
+        h('span', { class: 'trilho', 'aria-hidden': 'true' }), 'Atividade na vitrine pública', estado);
+      const aplicar = async novo => {
+        sw.disabled = true;
+        let r;
+        try { r = await rpc('adm_vitrine_atividade', { p_ligada: novo }, true); } catch (e) {
+          sw.disabled = false;
+          if (e === ERRO_SESSAO) return false;
+          avisar(msgGravar(novo ? 'ligar a atividade na vitrine' : 'desligar a atividade na vitrine', e), true); return false;
+        }
+        sw.disabled = false;
+        if (negado(r)) { tratarNegado('admin'); return false; }
+        const m = respostaAdm(r, novo ? 'ligar a atividade na vitrine' : 'desligar a atividade na vitrine');
+        if (m) { avisar(m, true); return false; }
+        ligada = novo;
+        sw.setAttribute('aria-checked', String(novo)); estado.textContent = novo ? 'Sim' : 'Não';
+        avisar(novo ? 'Atividade dos agentes ligada na vitrine pública. Pode levar alguns minutos para aparecer.' : 'Atividade dos agentes desligada da vitrine pública.');
+        return true;
+      };
+      sw.addEventListener('click', () => {
+        if (ligada) { aplicar(false); return; }
+        const j = janela('Ligar a atividade na vitrine pública?');
+        const ok = botao('Ligar', 'p', () => ocupado(ok, 'Ligando...', async () => { if (await aplicar(true)) j.close(); }));
+        j.trocar('Ligar a atividade na vitrine pública?',
+          h('p', null, 'Qualquer pessoa na internet passa a ver, por agente, quantos estão rodando agora e quantas execuções houve hoje. Não aparece pessoa, apelido, projeto nem horário.'),
+          h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => j.close())));
+        ok.focus();
+      });
+      area.replaceChildren(sw);
+    }
+    if (typeof inicial === 'boolean') desenhar(inicial); else ler();
+    return sec;
   }
 
   function chaveVitrine(p) {
@@ -1393,6 +2352,21 @@
     return sw;
   }
 
+  // Pastas do projeto (7.2), com a regra do banco: uma por linha, sem espaços nas pontas, em minúsculas;
+  // vazias e repetidas ignoradas; até 20; letras sem acento, números, ponto, hífen, sublinhado ou espaço, até 40.
+  const RE_PASTA = /^[a-z0-9][a-z0-9._ -]{0,39}$/;
+  function lerPastas(texto) {
+    const lista = [];
+    const linhas = String(texto || '').split(/\r?\n/);
+    for (let i = 0; i < linhas.length; i++) {
+      const x = linhas[i].trim().toLowerCase();
+      if (!x) continue;
+      if (!RE_PASTA.test(x)) return { lista, erro: 'A linha ' + (i + 1) + ' não é um nome de pasta válido. Use até 40 letras sem acento, números, ponto, hífen, sublinhado ou espaço, começando por letra ou número.' };
+      if (lista.indexOf(x) < 0) lista.push(x);
+    }
+    if (lista.length > 20) return { lista, erro: 'Use no máximo 20 pastas por projeto.' };
+    return { lista, erro: null };
+  }
   function formProjeto(p, depois) {
     const alterar = !!p;
     const j = janela(alterar ? 'Alterar projeto' : 'Cadastrar projeto');
@@ -1404,10 +2378,13 @@
     const cDid = campoTexto('Número do dono no GitHub', { type: 'text', inputmode: 'numeric', value: p && p.repositorio_dono_id ? String(p.repositorio_dono_id) : '' }, 'Campo owner.id no mesmo endereço.');
     const cRamo = campoTexto('Ramo oficial', { type: 'text', value: p && p.ramo ? p.ramo : 'main', spellcheck: 'false' }, 'Onde o backlog é mantido. Ex.: main, ou interno no Rudder.');
     const cCam = campoTexto('Caminho do arquivo', { type: 'text', value: p && p.caminho ? p.caminho : 'docs/backlog.md', spellcheck: 'false' });
+    const pastasAntes = p && Array.isArray(p.pastas) ? p.pastas.map(String) : null;
+    const cPastas = campoTexto('Pastas do projeto', { rows: '3', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', value: (pastasAntes || []).join('\n') },
+      'Um nome de pasta por linha, como aparece no computador de quem usa o plugin. Ex.: pm-suite-saas. A atividade de uma pasta que não está aqui aparece como (outro). Vale para as execuções que chegarem depois.', 'textarea');
     const ativo = h('input', { type: 'checkbox', id: novoId('ativo'), checked: p ? p.ativo !== false : true });
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
     const salvar = h('button', { type: 'submit', class: 'btn p' }, 'Salvar projeto');
-    const form = h('form', { novalidate: true }, cId, cNome, cRepo, cRid, cDid, cRamo, cCam,
+    const form = h('form', { novalidate: true }, cId, cNome, cRepo, cRid, cDid, cRamo, cCam, cPastas,
       h('label', { class: 'marcar', for: ativo.id }, ativo, h('span', null, h('strong', null, 'Projeto ativo'), h('br'), h('span', { class: 'small muted' }, 'Projeto inativo não recebe cópia e some da lista dos leitores.'))),
       msg, h('div', { class: 'botoes' }, salvar, botao('Cancelar', '', () => j.close())));
     form.addEventListener('submit', async ev => {
@@ -1426,18 +2403,28 @@
         [cRamo, /^[A-Za-z0-9._/-]{1,100}$/.test(v.ramo) ? '' : 'Use letras, números, ponto, hífen, sublinhado ou barra (até 100).'],
         [cCam, v.cam.length >= 1 && v.cam.length <= 200 ? '' : 'Informe o caminho do arquivo.']
       ];
+      const pastas = lerPastas(cPastas.input.value);
+      erros.push([cPastas, pastas.erro || '']);
       let primeiro = null;
       erros.forEach(([c, t]) => { c.erro(t); if (t && !primeiro) primeiro = c.input; });
       if (primeiro) { primeiro.focus(); return; }
+      // sem a lista no cadastro (contrato antigo) e campo vazio: não mexe nas pastas
+      const pPastas = pastasAntes === null && !pastas.lista.length ? null : pastas.lista;
       await ocupado(salvar, 'Salvando...', async () => {
         let r;
         try {
           r = await rpc('adm_projeto_salvar', {
             p_id: v.id, p_nome: v.nome, p_repositorio_nome: v.repo || null, p_repositorio_id: Number(v.rid),
-            p_repositorio_dono_id: Number(v.did), p_ramo: v.ramo, p_caminho: v.cam, p_ativo: ativo.checked
+            p_repositorio_dono_id: Number(v.did), p_ramo: v.ramo, p_caminho: v.cam, p_ativo: ativo.checked, p_pastas: pPastas
           }, true);
         } catch (e) { if (e === ERRO_SESSAO) return; msg.textContent = msgGravar('salvar o projeto', e); return; }
         if (negado(r)) { j.close(); return tratarNegado('admin'); }
+        if (r && r.erro === 'pasta_em_outro_projeto') {
+          const outro = (S.admProjetos || []).find(x => x.id === r.projeto);
+          const t = 'A pasta ' + String(r.pasta || '') + ' já está no projeto ' + (outro ? outro.nome : String(r.projeto || '')) + '. Uma pasta só pode estar em um projeto.';
+          cPastas.erro(t); msg.textContent = t; cPastas.input.focus();
+          return;
+        }
         const m = respostaAdm(r, 'salvar o projeto', 'projeto');
         if (m) { msg.textContent = m; return; }
         j.close();
@@ -1494,7 +2481,9 @@
   function cartaoMembro(m, recarregar) {
     const eu = S.user && m.user_id === S.user.id;
     const s = situacaoMembro(m);
-    const papel = m.admin_painel ? 'Administrador do painel' : 'Leitor';
+    const temProjeto = !!(m.projetos && m.projetos.length);
+    const papel = m.admin_painel ? 'Administrador do painel'
+      : (m.ve_atividade ? (temProjeto ? 'Gestor da ferramenta · Leitor' : 'Gestor da ferramenta') : 'Leitor');
     const nomeProj = id => { const p = ((S.admProjetos || (S.meus && S.meus.projetos)) || []).find(x => x.id === id); return p ? p.nome : id; };
     const projetos = m.admin_painel ? 'Todos os projetos (administrador)'
       : (m.projetos && m.projetos.length ? m.projetos.map(x => nomeProj(x.projeto) + (x.ve_seguranca ? ' (com segurança)' : '')).join(', ') : 'Nenhum projeto');
@@ -1515,24 +2504,44 @@
       h('div', { class: 'acoes' }, acoes));
   }
 
-  function caixaAdmin(marcado, travada) {
-    const id = novoId('adm');
+  // Papéis (7.1): administrador do painel e gestor da ferramenta, cada um com confirmação ao ligar.
+  function caixaPapeis(marcado, gestor, travada) {
+    const id = novoId('adm'), idG = novoId('ges');
     const cb = h('input', { type: 'checkbox', id, checked: marcado, disabled: !!travada, 'aria-describedby': travada ? id + '-t' : null });
     const conf = h('input', { type: 'checkbox', id: id + '-c' });
     const blocoConf = h('div', { class: 'faixa atencao', hidden: true },
       h('div', null, h('p', null, 'Administrador do painel vê todos os itens de segurança de todos os projetos. Confirma?'),
         h('label', { class: 'marcar', for: id + '-c' }, conf, 'Confirmo')));
     const inicial = marcado;
-    cb.addEventListener('change', () => { blocoConf.hidden = !(cb.checked && !inicial); });
+    let gestorProprio = !!gestor;
+    const cbG = h('input', { type: 'checkbox', id: idG, checked: marcado || gestorProprio, disabled: marcado, 'aria-describedby': idG + '-a ' + idG + '-n' });
+    const notaG = h('p', { class: 'small muted', id: idG + '-n', hidden: !marcado }, 'Administrador do painel já vê a atividade dos agentes.');
+    const confG = h('input', { type: 'checkbox', id: idG + '-c' });
+    const blocoConfG = h('div', { class: 'faixa atencao', hidden: true },
+      h('div', null, h('p', null, 'O gestor pode procurar as execuções de um apelido, com os horários de uso. Use só para quem cuida da ferramenta; é proibido usar para avaliar pessoas. Confirma?'),
+        h('label', { class: 'marcar', for: idG + '-c' }, confG, 'Confirmo')));
+    const ligandoGestor = () => !cb.checked && gestorProprio && !gestor;
+    const atualizarGestor = () => {
+      if (cb.checked) { cbG.checked = true; cbG.disabled = true; notaG.hidden = false; }
+      else { cbG.disabled = false; cbG.checked = gestorProprio; notaG.hidden = true; }
+      blocoConfG.hidden = !ligandoGestor();
+    };
+    cb.addEventListener('change', () => { blocoConf.hidden = !(cb.checked && !inicial); atualizarGestor(); });
+    cbG.addEventListener('change', () => { gestorProprio = cbG.checked; atualizarGestor(); });
     const el = h('fieldset', null, h('legend', null, 'Papéis'),
       h('label', { class: 'marcar', for: id }, cb, h('span', null, h('strong', null, 'Administrador do painel'), h('br'),
         h('span', { class: 'small muted' }, 'Vê todos os projetos, inclusive os itens de segurança, e cuida do cadastro.'))),
       travada ? h('p', { class: 'small muted', id: id + '-t' }, 'Você não pode tirar o seu próprio papel de administrador. Peça a outro administrador do painel.') : null,
-      blocoConf);
-    // "Gestor da ferramenta" fica escondido até a fase 2 (decisão de 15/12/2026)
+      blocoConf,
+      h('label', { class: 'marcar', for: idG }, cbG, h('span', null, h('strong', null, 'Gestor da ferramenta'), h('br'),
+        h('span', { class: 'small muted', id: idG + '-a' }, 'Vê a atividade dos agentes (abas Fluxo e Registro): execuções por agente e por projeto, dos últimos 90 dias. O apelido só aparece quando o gestor filtra por ele, e a consulta fica registrada. Não dá acesso a nenhum backlog.'))),
+      notaG, blocoConfG);
     el.marcado = () => cb.checked;
+    el.gestor = () => gestorProprio;
     el.confirmado = () => !(cb.checked && !inicial) || conf.checked;
+    el.confirmadoGestor = () => !ligandoGestor() || confG.checked;
     el.focoConf = () => conf.focus();
+    el.focoConfGestor = () => confG.focus();
     return el;
   }
 
@@ -1541,7 +2550,7 @@
     let mudou = false;
     j.addEventListener('close', () => { if (mudou) recarregar(); });
     const cEmail = campoTexto('E-mail do login', { type: 'email', autocomplete: 'off' }, 'O login precisa existir no projeto. Quem cria o login é um administrador do projeto no Supabase.');
-    const papeis = caixaAdmin(false);
+    const papeis = caixaPapeis(false, false);
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
     const ok = h('button', { type: 'submit', class: 'btn p' }, 'Incluir');
     const form = h('form', { novalidate: true }, cEmail, papeis, msg, h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => j.close())));
@@ -1562,9 +2571,10 @@
         return;
       }
       if (!papeis.confirmado()) { msg.textContent = 'Marque "Confirmo" para incluir um administrador do painel.'; papeis.focoConf(); return; }
+      if (!papeis.confirmadoGestor()) { msg.textContent = 'Marque "Confirmo" para dar o papel de gestor da ferramenta.'; papeis.focoConfGestor(); return; }
       await ocupado(ok, 'Incluindo...', async () => {
         let r;
-        try { r = await rpc('adm_membro_incluir', { p_email: email, p_ve_atividade: false, p_admin_painel: papeis.marcado() }, true); } catch (e) {
+        try { r = await rpc('adm_membro_incluir', { p_email: email, p_ve_atividade: papeis.gestor(), p_admin_painel: papeis.marcado() }, true); } catch (e) {
           if (e === ERRO_SESSAO) return; msg.textContent = msgGravar('incluir o membro', e); return;
         }
         if (negado(r)) { j.close(); return tratarNegado('admin'); }
@@ -1572,7 +2582,7 @@
         if (m) { msg.textContent = m; return; }
         mudou = true;
         avisar('Membro incluído. Ele fica aguardando ativação até cadastrar o autenticador com você.');
-        const novo = { user_id: r.user_id, email, admin_painel: papeis.marcado(), ve_atividade: false, projetos: [] };
+        const novo = { user_id: r.user_id, email, admin_painel: papeis.marcado(), ve_atividade: papeis.gestor(), projetos: [] };
         conteudoProjetosMembro(j, novo, () => { mudou = true; });
       });
     });
@@ -1591,24 +2601,24 @@
   function conteudoProjetosMembro(j, m, marcarMudanca, comPapeis) {
     const corpo = j.trocar(comPapeis ? 'Papéis e projetos de ' + m.email : 'Projetos de ' + m.email);
     if (comPapeis) {
-      const papeis = caixaAdmin(!!m.admin_painel, !!(S.user && m.user_id === S.user.id && m.admin_painel));
+      const papeis = caixaPapeis(!!m.admin_painel, !!m.ve_atividade, !!(S.user && m.user_id === S.user.id && m.admin_painel));
       const msgP = h('div', { class: 'msg-erro', role: 'alert' });
       const salvarP = h('button', { type: 'submit', class: 'btn' }, 'Salvar papéis');
       const formP = h('form', { novalidate: true }, papeis, msgP, salvarP);
       formP.addEventListener('submit', async ev => {
         ev.preventDefault(); msgP.textContent = '';
         if (!papeis.confirmado()) { msgP.textContent = 'Marque "Confirmo" para tornar esta pessoa administradora do painel.'; papeis.focoConf(); return; }
+        if (!papeis.confirmadoGestor()) { msgP.textContent = 'Marque "Confirmo" para dar o papel de gestor da ferramenta.'; papeis.focoConfGestor(); return; }
         await ocupado(salvarP, 'Salvando...', async () => {
           let r;
-          // ve_atividade (fase 2) é mantido como está: o campo não aparece na tela nesta fase
-          try { r = await rpc('adm_membro_incluir', { p_email: m.email, p_ve_atividade: !!m.ve_atividade, p_admin_painel: papeis.marcado() }, true); } catch (e) {
+          try { r = await rpc('adm_membro_incluir', { p_email: m.email, p_ve_atividade: papeis.gestor(), p_admin_painel: papeis.marcado() }, true); } catch (e) {
             if (e === ERRO_SESSAO) return; msgP.textContent = msgGravar('salvar os papéis', e); return;
           }
           if (negado(r)) { j.close(); return tratarNegado('admin'); }
           const t = respostaAdm(r, 'salvar os papéis');
           if (t) { msgP.textContent = t; return; }
-          m.admin_painel = papeis.marcado(); marcarMudanca();
-          avisar('Papéis de ' + m.email + ' atualizados.');
+          m.admin_painel = papeis.marcado(); m.ve_atividade = papeis.gestor(); marcarMudanca();
+          avisar('Papéis de ' + m.email + ' atualizados. A mudança vale na próxima vez que a pessoa abrir a visão geral.');
           conteudoProjetosMembro(j, m, marcarMudanca, true);
         });
       });
@@ -1751,13 +2761,16 @@
     adm_projetos: 'Cadastro de projetos (leitura)', adm_projeto_salvar: 'Cadastro de projeto', adm_vitrine: 'Vitrine',
     adm_membro_incluir: 'Inclusão de membro', adm_membro_ativar: 'Ativação de membro', adm_membro_desativar: 'Desativação de membro',
     adm_membro_resetar_autenticador: 'Autenticador apagado', adm_membro_projeto: 'Projetos de membro', adm_membros: 'Lista de membros',
-    adm_acessos: 'Registro de acessos'
+    adm_acessos: 'Registro de acessos',
+    atividade_resumo: 'Atividade: fluxo', atividade_execucoes: 'Atividade: registro', atividade_mensal: 'Atividade: totais por mês',
+    adm_atividade_apagar_apelido: 'Execuções de um apelido apagadas', adm_vitrine_atividade: 'Atividade na vitrine'
   };
   const RESULTADO = {
     ok: 'Consultou', negado_sem_login: 'Recusado: sem login', negado_membro: 'Recusado: não é membro',
     negado_aal: 'Recusado: sem o código do autenticador', negado_inativo: 'Recusado: acesso desativado ou login bloqueado',
     negado_fator: 'Recusado: autenticador diferente (membro suspenso)', negado_projeto: 'Recusado: projeto não liberado',
-    negado_admin: 'Recusado: não é administrador', negado_parametro: 'Recusado: pedido inválido'
+    negado_admin: 'Recusado: não é administrador', negado_parametro: 'Recusado: pedido inválido',
+    negado_atividade: 'Recusado: sem permissão para a atividade'
   };
   async function admAcessos(alvo) {
     const tok = S.navTok;
@@ -1810,7 +2823,10 @@
           return h('tr', { class: fator ? 'destaque' : null },
             h('td', { 'data-r': 'Data' }, fDH(a.em)),
             h('td', { 'data-r': 'Quem' }, quem(a)),
-            h('td', { 'data-r': 'O que' }, VISAO[a.visao] || String(a.visao || ''), a.exportou ? ' · Exportou' : null),
+            h('td', { 'data-r': 'O que' }, VISAO[a.visao] || String(a.visao || ''), a.exportou ? ' · Exportou' : null,
+              // o apelido nunca aparece aqui: só a marca de que houve filtro por apelido
+              a.filtros && a.filtros.apelido === true ? ' · filtrado por apelido' : null,
+              a.filtros && a.filtros.atualizacao === true ? ' · atualização automática' : null),
             h('td', { 'data-r': 'Projeto' }, proj ? h('span', { class: 'mono' }, proj) : vazioTraco()),
             h('td', { 'data-r': 'Resultado' }, fator ? h('span', { 'aria-hidden': 'true' }, '⚠ ') : null, (RESULTADO[a.resultado] || String(a.resultado || '')) + rep));
         }))));

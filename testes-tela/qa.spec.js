@@ -194,7 +194,8 @@ test('apagar autenticador: membro_nunca_ativado, nao_permitido e suspenso por fa
   await expect(page.locator('table.resp tbody')).toContainText('Autenticador apagado');
 });
 
-test('"Gestor da ferramenta" escondido também nas janelas, e o valor atual é mantido ao salvar papéis', async ({ page }) => {
+// Fase 2 (adendo v3, 7.1): o papel passou a aparecer nas janelas; o valor atual continua mantido ao salvar sem mexer.
+test('"Gestor da ferramenta" nas janelas, e o valor atual é mantido ao salvar papéis', async ({ page }) => {
   const membros = [membro(USER_ID, 'pessoa@example.com', { admin_painel: true }), membro(OUTRO, 'gestora@example.com', { ve_atividade: true })];
   await abrir(page, { rpc: {
     meus_projetos: { admin_painel: true, projetos: [projeto('rudder-pm', 'Rudder PM')] },
@@ -204,10 +205,10 @@ test('"Gestor da ferramenta" escondido também nas janelas, e o valor atual é m
   await page.getByRole('link', { name: 'Administração' }).click();
   await page.getByRole('tab', { name: /Membros/ }).click();
   await page.getByRole('button', { name: 'Incluir membro' }).click();
-  await expect(page.getByRole('dialog').getByText(/Gestor da ferramenta/)).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Gestor da ferramenta/ })).not.toBeChecked();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Alterar papéis e projetos de gestora@example.com' }).click();
-  await expect(page.getByRole('dialog').getByText(/Gestor da ferramenta/)).toHaveCount(0);
+  await expect(page.getByRole('dialog').getByRole('checkbox', { name: /Gestor da ferramenta/ })).toBeChecked();
   await page.getByRole('button', { name: 'Salvar papéis' }).click();
   await expect(page.getByText('Papéis de gestora@example.com atualizados.')).toBeVisible();
   expect(est.chamadas.find(c => c.nome === 'adm_membro_incluir').args).toEqual({ p_email: 'gestora@example.com', p_ve_atividade: true, p_admin_painel: false });
