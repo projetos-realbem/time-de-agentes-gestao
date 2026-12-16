@@ -2,7 +2,7 @@
 // A sessão do Supabase fica no sessionStorage desta aba, numa chave só; nada mais vai para o armazenamento.
 // Supabase simulado; dados fictícios.
 const { test, expect } = require('@playwright/test');
-const { montar, entrarComSenha, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, CODIGO } = require('./simulador');
+const { montar, entrarComSenha, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, CODIGO } = require('./simulador');
 
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
 const agoraIso = d => new Date(Date.now() - (d || 0) * 86400000).toISOString();
@@ -42,12 +42,12 @@ test.afterEach(async () => {
 
 test('F5 mantém o login e a rota, confere a sessão no servidor e não guarda filtros', async ({ page }) => {
   await abrir(page);
-  await expect(page.getByText('Por segurança, a sessão fica só nesta aba: ao fechar a aba, você entra de novo.')).toBeVisible();
+  await expect(page.getByText('Por segurança, a sessão fica só nesta aba e termina depois de 30 minutos sem uso. Ao fechar a aba, você entra de novo.')).toBeVisible();
   await conferirArmazenamento(page, { vazio: true });
   await entrarCompleto(page);
   // enquanto logado: só a chave da página, com a sessão aal2
   const a = await conferirArmazenamento(page);
-  expect(a.sessao).toEqual([CHAVE]);
+  expect(a.sessao.sort()).toEqual([CHAVE, CHAVE_USO]);
   await page.getByRole('link', { name: /Rudder PM/ }).click();
   await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
   const rota = page.url();
@@ -262,4 +262,180 @@ test('outra aba não leva a sessão; nenhuma mensagem de sessão sai para outras
   await conferirArmazenamento(page, { vazio: true });
   // a aba "outra" continua sem sessão, e não recebeu aviso de sessão terminada
   await expect(outra.getByRole('dialog', { name: 'A sua sessão terminou' })).toHaveCount(0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Parecer de Segurança de 16/12/2026: a sessão guardada só vale num F5, e 30 minutos sem uso
+// encerram a sessão no servidor (B4).
+// ---------------------------------------------------------------------------------------------
+const tipoNav = p => p.evaluate(() => performance.getEntriesByType('navigation')[0].type);
+const MIN = 60 * 1000;
+const TEXTO_INATIVO = 'Por inatividade, a sua sessão foi encerrada. Entre de novo para continuar.';
+function vigiarLogout(page) {
+  const urls = [];
+  page.on('request', r => { if (r.url().includes('/auth/v1/logout')) urls.push(r.url()); });
+  return urls;
+}
+async function encerradaPorInatividade(page, logouts, antes) {
+  const j = page.getByRole('dialog', { name: 'A sua sessão terminou' });
+  await expect(j).toBeVisible();
+  await expect(j.getByText(TEXTO_INATIVO)).toBeVisible();
+  await expect.poll(() => logouts.length).toBe(antes + 1);
+  expect(logouts[logouts.length - 1]).toContain('scope=local');
+  await conferirArmazenamento(page, { vazio: true });
+  // "Entrar de novo" leva à entrada, sem sessão
+  await j.getByRole('button', { name: 'Entrar de novo' }).click();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
+}
+
+test('F5 é "reload" e mantém a sessão; navegação comum na mesma aba apaga e pede entrada', async ({ page }) => {
+  await abrir(page);
+  expect(await tipoNav(page)).toBe('navigate');
+  await entrarCompleto(page);
+  await page.reload();
+  expect(await tipoNav(page)).toBe('reload');
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  // outra página da mesma origem na mesma aba e, depois, o endereço do painel de novo (link, favorito, digitado)
+  await page.goto(PAGINA + 'config.js');
+  await page.goto(PAGINA + '#/projeto/rudder-pm');
+  expect(await tipoNav(page)).toBe('navigate');
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
+  await page.reload(); // e o F5 seguinte também não traz nada
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+});
+
+test('"Voltar" (back_forward) apaga a sessão da aba e pede entrada', async ({ page }) => {
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.goto(PAGINA + 'config.js');
+  await page.goBack();
+  expect(await tipoNav(page)).toBe('back_forward');
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
+  // "Avançar" e "Voltar" de novo também não trazem a sessão
+  await page.goForward();
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
+});
+
+test('página devolvida pelo "Voltar" sem recarregar (cache de ida e volta): encerra no servidor e pede entrada', async ({ page }) => {
+  // o Chromium do Playwright desliga esse cache; o evento pageshow com persisted é simulado
+  const logouts = vigiarLogout(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'A sua sessão terminou' })).toBeVisible();
+  await expect.poll(() => logouts.length).toBe(1);
+  await conferirArmazenamento(page, { vazio: true });
+});
+
+test('aba aberta por window.open recebe a cópia da sessão e apaga antes de usar', async ({ page, context }) => {
+  pagina = page;
+  est = await montar(page, { noContexto: true, fatores: [FATOR], rpc: { meus_projetos: MEUS, backlog: BACKLOG } });
+  // registra, antes do script da página, se a chave chegou na aba nova
+  await context.addInitScript(k => { window.__chaveNoInicio = sessionStorage.getItem(k) !== null; }, CHAVE);
+  await page.goto(PAGINA);
+  await entrarCompleto(page);
+  const [nova] = await Promise.all([context.waitForEvent('page'), page.evaluate(() => { window.open(location.href); })]);
+  await nova.waitForLoadState();
+  expect(await nova.evaluate(() => window.__chaveNoInicio)).toBe(true); // o Chromium copia o sessionStorage
+  expect(await tipoNav(nova)).toBe('navigate');
+  await expect(nova.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(nova, { vazio: true });
+  // a aba original segue com a sessão
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await conferirArmazenamento(page);
+});
+
+test('navegador sem a API de navegação: vale como "não é F5" e pede entrada', async ({ page }) => {
+  await page.addInitScript(() => { try { Object.defineProperty(Performance.prototype, 'getEntriesByType', { value: undefined, configurable: true }); } catch (e) { /* segue */ } });
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
+});
+
+test('30 minutos sem interação encerram a sessão no servidor; interação antes disso adia', async ({ page }) => {
+  const logouts = vigiarLogout(page);
+  await instalarRelogio(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  const guardado = Number(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_USO));
+  expect(guardado).toBeGreaterThan(0);
+  await page.clock.fastForward(29 * MIN);
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // roda do mouse conta como uso e grava o horário na aba
+  await page.mouse.move(100, 200);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => Number(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_USO))).toBeGreaterThanOrEqual(guardado + 29 * MIN);
+  await page.clock.fastForward(29 * MIN);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  // tecla também conta
+  await page.keyboard.press('Shift');
+  await page.clock.fastForward(29 * MIN);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(logouts).toEqual([]);
+  await page.clock.fastForward(2 * MIN);
+  await encerradaPorInatividade(page, logouts, 0);
+});
+
+test('o que não é interação da pessoa não adia: troca de rota por script, chamadas ao banco e evento sintético', async ({ page }) => {
+  const logouts = vigiarLogout(page);
+  await instalarRelogio(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.clock.fastForward(20 * MIN);
+  const meusAntes = est.chamadas.length;
+  // como uma atualização automática: carrega dados do banco sem a pessoa tocar na página
+  await page.evaluate(() => { location.hash = '#/projeto/rudder-pm'; });
+  await expect(page.getByRole('heading', { name: 'Rudder PM', level: 1 })).toBeVisible();
+  expect(est.chamadas.length).toBeGreaterThan(meusAntes);
+  await page.evaluate(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    document.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+  });
+  await page.clock.fastForward(11 * MIN);
+  await encerradaPorInatividade(page, logouts, 0);
+});
+
+test('o F5 não zera o relógio: 20 minutos antes do F5 e 11 depois encerram', async ({ page }) => {
+  const logouts = vigiarLogout(page);
+  await instalarRelogio(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.clock.fastForward(20 * MIN);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
+  await page.clock.fastForward(11 * MIN);
+  await encerradaPorInatividade(page, logouts, 0);
+});
+
+test('F5 depois de 30 minutos parado encerra a sessão no servidor e limpa a aba', async ({ page }) => {
+  const logouts = vigiarLogout(page);
+  await instalarRelogio(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  // o tempo passa com a aba sem rodar o relógio (como num computador suspenso) e a pessoa aperta F5
+  // (setSystemTime muda a hora sem disparar os temporizadores da página)
+  await page.clock.setSystemTime(Date.now() + 31 * MIN);
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toHaveCount(0);
+  expect(est.chamadas.filter(c => c.nome === 'meus_projetos').length).toBe(1); // só a da entrada
+  await encerradaPorInatividade(page, logouts, 0);
+});
+
+test('sessão guardada sem o horário do último uso vale como vencida no F5', async ({ page }) => {
+  const logouts = vigiarLogout(page);
+  await abrir(page);
+  await entrarCompleto(page);
+  await page.evaluate(k => sessionStorage.removeItem(k), CHAVE_USO);
+  await page.reload();
+  await encerradaPorInatividade(page, logouts, 0);
 });

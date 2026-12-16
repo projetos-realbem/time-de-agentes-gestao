@@ -171,10 +171,12 @@ async function armazenamento(page) {
   }));
 }
 
-// Regra 7.1 (16/12/2026): no sessionStorage, só a chave de sessão da página, e só com a sessão do
-// Supabase dentro; nada em localStorage, cookies, IndexedDB, Cache Storage ou service worker.
+// Regra 7.1 (16/12/2026): no sessionStorage, só a chave de sessão da página, só com a sessão do
+// Supabase dentro, e o horário do último uso (CHAVE_USO, só junto com a sessão); nada em
+// localStorage, cookies, IndexedDB, Cache Storage ou service worker.
 // opcoes.vazio: o sessionStorage também tem de estar vazio (depois de sair, sessão terminada etc.).
 const CHAVE = 'ta-gestao';
+const CHAVE_USO = 'ta-gestao-ultimo-uso';
 const CAMPOS_SESSAO = ['access_token', 'expires_at', 'expires_in', 'refresh_token', 'token_type', 'user'];
 async function conferirArmazenamento(page, opcoes) {
   const a = await armazenamento(page);
@@ -184,7 +186,11 @@ async function conferirArmazenamento(page, opcoes) {
   expect(a.caches).toBe(0);
   expect(a.sw).toBe(0);
   if (opcoes && opcoes.vazio) expect(a.sessao).toEqual([]);
-  else expect(a.sessao.filter(k => k !== CHAVE)).toEqual([]);
+  else expect(a.sessao.filter(k => k !== CHAVE && k !== CHAVE_USO)).toEqual([]);
+  if (a.sessao.includes(CHAVE_USO)) {
+    expect(a.sessao).toContain(CHAVE); // o horário só fica enquanto há sessão
+    expect(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_USO)).toMatch(/^[0-9]{13}$/);
+  }
   if (a.sessao.includes(CHAVE)) {
     const v = JSON.parse(await page.evaluate(k => sessionStorage.getItem(k), CHAVE));
     expect(Object.keys(v).sort().filter(k => !CAMPOS_SESSAO.includes(k))).toEqual([]);
@@ -194,4 +200,14 @@ async function conferirArmazenamento(page, opcoes) {
 }
 const sessaoGuardada = page => page.evaluate(k => sessionStorage.getItem(k), CHAVE);
 
-module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+// O relógio controlável do Playwright troca o window.performance por um falso, em que
+// getEntriesByType devolve [] (a página trata como "não é F5" e apaga a sessão guardada). Aqui o
+// falso passa a ler o tipo de navegação verdadeiro, guardado antes de o relógio entrar; o resto
+// segue controlado. opcoes: as mesmas de page.clock.install (ex.: { time }).
+async function instalarRelogio(page, opcoes) {
+  await page.addInitScript(() => { const real = performance; const f = real.getEntriesByType.bind(real); Object.defineProperty(window, '__tipoNavReal', { value: f }); });
+  await page.clock.install(opcoes);
+  await page.addInitScript(() => { try { performance.getEntriesByType = t => window.__tipoNavReal(t); } catch (e) { /* segue */ } });
+}
+
+module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };

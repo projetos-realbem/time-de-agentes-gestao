@@ -5,7 +5,7 @@
 // Mesmo padrão dos outros: Supabase simulado (simulador.js), dados fictícios (apelidos de bicho com
 // prefixo QX, e-mails em example.com), nada vai à rede.
 const { test, expect } = require('@playwright/test');
-const { montar, execucoesContrato, entrarComSenha, conferirArmazenamento, PAGINA, CODIGO } = require('./simulador');
+const { montar, execucoesContrato, entrarComSenha, conferirArmazenamento, instalarRelogio, PAGINA, CODIGO } = require('./simulador');
 
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
 const T0 = Date.now();
@@ -32,7 +32,7 @@ let pagina, est;
 async function entrar(page, meus, rpc, hash, relogio) {
   pagina = page;
   est = await montar(page, { fatores: [FATOR], rpc: Object.assign({ meus_projetos: meus, vitrine: { projetos: [] } }, rpc) });
-  if (relogio) await page.clock.install({ time: T0 });
+  if (relogio) await instalarRelogio(page, { time: T0 });
   await page.goto(PAGINA + (hash || ''));
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
   await entrarComSenha(page);
@@ -259,6 +259,101 @@ test('inatividade: sair do Fluxo pausado e voltar começa de novo, sem a faixa',
   const n = chamadas('atividade_resumo').length;
   await page.clock.runFor(30500);
   await expect.poll(() => chamadas('atividade_resumo').length).toBe(n + 1);
+});
+
+// ---------------------------------------------------------------------------------------------
+// B4 (30 min sem uso encerram a sessão) junto com o Fluxo: a atualização automática não é uso
+// ---------------------------------------------------------------------------------------------
+const TEXTO_INATIVO = 'Por inatividade, a sua sessão foi encerrada. Entre de novo para continuar.';
+// avança o relógio em passos, esperando o que cada passo dispara, até a sessão encerrar; devolve o tempo andado
+async function ateEncerrar(page, passoMs, limiteMs, aCadaPasso) {
+  const janela = page.getByRole('dialog', { name: 'A sua sessão terminou' });
+  let andado = 0;
+  while (!(await janela.isVisible())) {
+    if (aCadaPasso) await aCadaPasso();
+    await page.clock.runFor(passoMs);
+    andado += passoMs;
+    await assentar(page);
+    if (andado > limiteMs) throw new Error('a sessão não encerrou em ' + limiteMs / MIN + ' min');
+  }
+  return andado;
+}
+
+test('B4 no Fluxo: aberto sem uso, pausa aos 15 min e a sessão encerra aos 30 min; as atualizações automáticas não contam como uso', async ({ page }) => {
+  await entrar(page, GESTOR, { atividade_resumo: () => resumo() }, '#/fluxo', true);
+  await expect(cartaoNum(page, 'Execuções').locator('.valor')).toHaveText('6');
+  const pausou = await ateAPausa(page, 20 * MIN);
+  const automaticas = chamadas('atividade_resumo').filter(c => c.args.p_atualizacao === true).length;
+  expect(automaticas).toBeGreaterThanOrEqual(25);
+  const andado = pausou + await ateEncerrar(page, MIN, 20 * MIN);
+  expect(andado).toBeGreaterThanOrEqual(30 * MIN);
+  expect(andado).toBeLessThanOrEqual(32 * MIN);
+  const janela = page.getByRole('dialog', { name: 'A sua sessão terminou' });
+  await expect(janela).toContainText(TEXTO_INATIVO);
+  expect(est.logout).toBe(1);
+  await conferirArmazenamento(page, { vazio: true });
+  // nada mais vai ao servidor, nem o Fluxo nem a vigilância
+  const n = est.chamadas.length;
+  await page.clock.runFor(10 * MIN);
+  await assentar(page);
+  expect(est.chamadas.length).toBe(n);
+  expect(est.logout).toBe(1);
+});
+
+test('B4 no Fluxo: com o ciclo de 30 s armado (foco mantém o Fluxo ativo), nenhuma atualização sai enquanto o signOut está a caminho nem depois', async ({ page }) => {
+  await entrar(page, GESTOR, { atividade_resumo: () => resumo() }, '#/fluxo', true);
+  await expect(cartaoNum(page, 'Execuções').locator('.valor')).toHaveText('6');
+  // o logout fica pendurado até o teste soltar: é a janela entre o signOut sair e voltar
+  // n: atualizações do Fluxo que chegaram ao servidor até o pedido de logout sair
+  let soltar = null, n = -1;
+  await page.route('**/auth/v1/logout**', route => new Promise(r => { n = chamadas('atividade_resumo').length; soltar = () => { r(); return route.fallback(); }; }));
+  // foco mexido a cada 5 min: conta para a pausa do Fluxo (que nunca chega), não para o B4
+  let k = 0;
+  const mexerFoco = async () => { if (k++ % 10 === 0) await page.getByRole('link', { name: k % 20 === 1 ? /^QA:/ : /^UX\/UI:/ }).focus(); };
+  let andado = 0;
+  while (!soltar) {
+    await mexerFoco();
+    await page.clock.runFor(30000);
+    andado += 30000;
+    await assentar(page);
+    if (andado > 35 * MIN) throw new Error('o encerramento não começou');
+  }
+  expect(andado).toBeGreaterThanOrEqual(30 * MIN);
+  await expect(page.getByText(PAUSA)).toHaveCount(0);
+  expect(n).toBeGreaterThanOrEqual(55);
+  // com o signOut a caminho (inclusive no resto da fatia de relógio em que ele saiu), o ciclo não dispara
+  await page.clock.runFor(2 * MIN);
+  await assentar(page);
+  expect(chamadas('atividade_resumo')).toHaveLength(n);
+  soltar();
+  await expect(page.getByRole('dialog', { name: 'A sua sessão terminou' })).toContainText(TEXTO_INATIVO);
+  expect(est.logout).toBe(1);
+  await conferirArmazenamento(page, { vazio: true });
+  await page.clock.runFor(5 * MIN);
+  await assentar(page);
+  expect(chamadas('atividade_resumo')).toHaveLength(n);
+});
+
+test('B4 no Fluxo: tecla real reinicia o relógio de 30 min e também tira a pausa de 15 min', async ({ page }) => {
+  await entrar(page, GESTOR, { atividade_resumo: () => resumo() }, '#/fluxo', true);
+  await expect(cartaoNum(page, 'Execuções').locator('.valor')).toHaveText('6');
+  await ateAPausa(page, 20 * MIN);
+  await page.clock.runFor(10 * MIN); // ~25 min parado
+  await assentar(page);
+  await page.keyboard.press('Shift');
+  await expect(page.getByText(PAUSA)).toHaveCount(0);
+  // depois da tecla, o Fluxo volta ao ciclo e pausa de novo aos 15 min; somados aos ~25 min
+  // de antes, passaria dos 30 sem a tecla, mas a sessão continua
+  await ateAPausa(page, 20 * MIN);
+  await page.clock.runFor(5 * MIN);
+  await assentar(page);
+  await expect(page.getByRole('dialog', { name: 'A sua sessão terminou' })).toHaveCount(0);
+  await expect(page.getByText(PAUSA)).toBeVisible();
+  expect(est.logout).toBe(0);
+  // e encerra 30 min depois da tecla, não antes
+  const resto = await ateEncerrar(page, MIN, 15 * MIN);
+  expect(resto).toBeGreaterThanOrEqual(5 * MIN);
+  expect(est.logout).toBe(1);
 });
 
 // ---------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 // Mesmo padrão dos outros: Supabase simulado por page.route, dados fictícios (apelidos de bicho, e-mails em
 // example.com), nada vai à rede. Contrato: time_agentes/LEIAME.md (fase 2) e a migration 20261215e.
 const { test, expect } = require('@playwright/test');
-const { montar, execucoesContrato, entrarComSenha, conferirArmazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
+const { montar, execucoesContrato, entrarComSenha, conferirArmazenamento, instalarRelogio, PAGINA, USER_ID, CODIGO } = require('./simulador');
 
 const OUTRO = '00000000-0000-4000-8000-000000000002';
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
@@ -61,7 +61,7 @@ async function abrir(page, cenario) {
   avisosConsole.length = 0;
   page.on('console', m => avisosConsole.push(m.text()));
   est = await montar(page, Object.assign({ fatores: [FATOR] }, cenario));
-  if (cenario.relogio) await page.clock.install({ time: T0 });
+  if (cenario.relogio) await instalarRelogio(page, { time: T0 });
   await page.goto(PAGINA + (cenario.hash || ''));
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
 }
@@ -883,7 +883,7 @@ test('F5 no Fluxo: volta ao Fluxo sem pedir entrada, período no padrão e o cic
   expect(chamadas('atividade_resumo')[4].args).toEqual({ p_dias: 30, p_atualizacao: true });
   await expect(page.getByText('Atualização automática pausada por inatividade.')).toHaveCount(0);
   // a chave da sessão continua só com a sessão (nada do Fluxo foi guardado)
-  expect((await conferirArmazenamento(page)).sessao).toEqual(['ta-gestao']);
+  expect((await conferirArmazenamento(page)).sessao.sort()).toEqual(['ta-gestao', 'ta-gestao-ultimo-uso']);
 });
 
 test('F5 com o Fluxo pausado por inatividade: volta ao Fluxo sem a faixa de pausa e atualizando', async ({ page }) => {
