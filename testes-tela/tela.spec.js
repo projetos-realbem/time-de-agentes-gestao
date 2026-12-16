@@ -1,7 +1,7 @@
 // Testes de tela da página de gestão (fase 1). Supabase simulado; dados fictícios.
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
-const { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
+const { montar, entrarComSenha, conferirArmazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
 
 const OUTRO = '00000000-0000-4000-8000-000000000002';
 const NOVO = '00000000-0000-4000-8000-000000000003';
@@ -45,9 +45,9 @@ async function entrarCompleto(page) {
 
 test.afterEach(async () => {
   if (!pagina || pagina.isClosed()) return;
-  // 7.1: nada criado no armazenamento do navegador
-  const a = await armazenamento(pagina);
-  expect(a).toEqual({ local: [], sessao: [], idb: [], cookies: '' });
+  // 7.1: só a chave de sessão da página no sessionStorage; nada em localStorage, cookies,
+  // IndexedDB, Cache Storage ou service worker
+  await conferirArmazenamento(pagina);
   // 7.3: nenhuma violação da política de conteúdo
   expect(await pagina.evaluate(() => window.__csp)).toEqual([]);
   expect(est.errosPagina || []).toEqual([]);
@@ -76,9 +76,9 @@ test('entrada: senha errada, código errado e código certo levam aos projetos',
   await expect(page.getByRole('link', { name: /Rudder PM/ })).toBeVisible();
   await expect(page.getByText('Cópia de').first()).toBeVisible();
   await expect(page).toHaveTitle('Visão geral · Time de agentes da Realbem');
-  // recarregar pede entrada de novo (sessão só na memória)
+  // recarregar (F5) mantém a sessão: ela fica no sessionStorage desta aba (decisão de 16/12/2026)
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Visão geral', level: 1 })).toBeVisible();
 });
 
 test('mais de um autenticador: bloqueio sem desafiar nenhum', async ({ page }) => {
@@ -279,8 +279,10 @@ test('sessão terminada: renovação falha e a janela pede nova entrada', async 
   await page.keyboard.press('Escape');
   await expect(j1).toBeVisible();
   await j1.getByRole('button', { name: 'Entrar de novo' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'A sua sessão terminou' })).toContainText('Entre de novo para continuar. Por segurança, o painel não guarda a sessão neste navegador.');
+  await expect(page.getByRole('status').filter({ hasText: 'A sua sessão terminou' })).toContainText('Entre de novo para continuar.');
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
+  await expect(page.getByText('Por segurança, a sessão fica só nesta aba: ao fechar a aba, você entra de novo.')).toBeVisible();
+  await conferirArmazenamento(page, { vazio: true });
 });
 
 test('celular 360 px, tema escuro: backlog sem rolagem lateral', async ({ page }) => {

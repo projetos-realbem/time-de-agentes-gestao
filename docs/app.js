@@ -5,8 +5,12 @@
 // parada a partir de 30 dias).
 //
 // Regras de segurança desta página (seção 7):
-// - sessão só na memória da aba: nada em localStorage, sessionStorage,
-//   IndexedDB, cookies ou cache;
+// - sessão só nesta aba (decisão de 16/12/2026): a sessão do Supabase fica no
+//   sessionStorage, numa chave só (storageKey), e sobrevive ao F5; fechar a aba
+//   acaba com ela. Nada em localStorage, IndexedDB, cookies ou cache, e nada
+//   além da sessão no sessionStorage (filtros, rota e projeto ficam na memória).
+//   Sair, sessão terminada, acesso negado, apagar o próprio autenticador e erro
+//   de sessão apagam a chave. Sem aviso entre abas (BroadcastChannel fechado);
 // - todo dado do banco entra como texto (textContent / createTextNode / setAttribute);
 //   nenhum innerHTML (a política de conteúdo recusa, por Trusted Types);
 // - nenhum identificador de item no endereço nem no título da aba;
@@ -35,12 +39,63 @@
     return;
   }
 
+  // ---------------------------------------------------------------------
+  // Onde a sessão fica: sessionStorage desta aba, só a chave CFG.storageKey.
+  // - Depois de acesso negado (e no bloqueio), a sessão volta a ficar só na
+  //   memória: as ações daquela tela seguem funcionando, mas o F5 pede entrada.
+  // - Sem sessionStorage (navegador que recusa), fica só na memória, como antes.
+  // ---------------------------------------------------------------------
+  const ARM = armazenamentoDaAba(CFG.storageKey);
+  function armazenamentoDaAba(chave) {
+    let ss = null;
+    try { ss = window.sessionStorage; ss.getItem(chave); } catch (e) { ss = null; }
+    const nossa = k => k === chave || String(k).indexOf(chave + '-') === 0;
+    let memoria = ss ? null : Object.create(null); // não nulo: sessão só na memória
+    const lerAba = k => { try { return ss ? ss.getItem(k) : null; } catch (e) { return null; } };
+    function limparAba() {
+      if (!ss) return;
+      try { for (let i = ss.length - 1; i >= 0; i--) { const k = ss.key(i); if (k !== null && nossa(k)) ss.removeItem(k); } } catch (e) { /* segue */ }
+    }
+    return {
+      adaptador: {
+        getItem: k => (!nossa(k) ? null : memoria ? (k in memoria ? memoria[k] : null) : lerAba(k)),
+        setItem: (k, v) => {
+          if (!nossa(k)) return;
+          if (!memoria) { try { ss.setItem(k, v); return; } catch (e) { memoria = Object.create(null); } }
+          memoria[k] = String(v);
+        },
+        removeItem: k => {
+          if (!nossa(k)) return;
+          if (memoria) delete memoria[k];
+          try { if (ss) ss.removeItem(k); } catch (e) { /* segue */ }
+        }
+      },
+      // a sessão sai da aba e fica só na memória (F5 pede entrada)
+      soMemoria() {
+        if (!memoria) { memoria = Object.create(null); const v = lerAba(chave); if (v !== null) memoria[chave] = v; }
+        limparAba();
+      },
+      // entrada nova com senha: volta a guardar na aba
+      naAba() { memoria = ss ? null : Object.create(null); limparAba(); },
+      // apaga a sessão da aba e da memória
+      limpar() { if (memoria) memoria = Object.create(null); limparAba(); },
+      temSessao: () => lerAba(chave) !== null
+    };
+  }
+  // J1 ("Entrar de novo") recarrega com #sessao-terminou: apaga antes de o cliente ler a aba.
+  if (location.hash === '#sessao-terminou') ARM.limpar();
+  const haviaSessao = ARM.temSessao();
+
   const sb = window.supabase.createClient(CFG.url, CFG.chave, {
-    auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false, storageKey: CFG.storageKey },
+    auth: { persistSession: true, storage: ARM.adaptador, autoRefreshToken: true, detectSessionInUrl: false, storageKey: CFG.storageKey },
     db: { schema: CFG.schema }
   });
+  // Com persistSession, o supabase-js abre um BroadcastChannel com o nome da storageKey e
+  // manda cada evento de sessão (com os tokens) a toda aba da mesma origem, que é dividida
+  // com o Lab Dame. Fechado aqui, antes de qualquer evento: a sessão não sai desta aba.
+  try { if (sb.auth.broadcastChannel) { sb.auth.broadcastChannel.close(); sb.auth.broadcastChannel = null; } } catch (e) { /* segue */ }
 
-  // Estado: só na memória desta aba.
+  // Estado: só na memória desta aba (nada disto vai para o armazenamento).
   const S = {
     user: null, logado: false, saindo: false, admin: false,
     meus: null, meusFresco: false,
@@ -300,6 +355,7 @@
   });
   let j1 = null;
   function sessaoTerminou() {
+    ARM.limpar();
     if (j1 || S.saindo) return;
     S.logado = false;
     j1 = janela('A sua sessão terminou', { fixa: true });
@@ -310,12 +366,35 @@
   async function sair() {
     S.saindo = true;
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem internet: recarrega do mesmo jeito */ }
+    ARM.limpar(); // sem internet, o signOut não apaga: apaga aqui de todo jeito
     location.replace(BASE);
   }
   async function encerrarSemRecarregar() {
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* segue */ }
+    ARM.limpar();
     S.user = null; S.logado = false; S.cadastrado = null;
   }
+  // Depois do F5: a sessão guardada na aba passa pela mesma decisão de depois da senha,
+  // conferida no servidor (listFactors consulta o login). Só aal2 entra direto no painel.
+  async function retomarSessao() {
+    const col = telaSimples('Carregando');
+    col.append(carregando('Conferindo a sua sessão...'));
+    let s;
+    try { s = await sb.auth.getSession(); } catch (e) { s = { error: e }; }
+    const sessao = s && s.data && s.data.session;
+    if (!sessao) { await encerrarSemRecarregar(); return telaEntrada({ sessaoTerminou: true }); }
+    S.user = sessao.user || null;
+    await decidirFator(S.user && S.user.email, true);
+  }
+  function telaSemConexao() {
+    const col = telaSimples('Sem conexão');
+    const tentar = botao('Tentar de novo', 'p', retomarSessao);
+    anexar(col, [h('div', { class: 'vazio', role: 'alert' },
+      h('p', null, 'Não foi possível conferir a sua sessão: sem conexão com o servidor. Confira a sua internet e tente de novo.'), tentar),
+    h('div', { class: 'botoes' }, botao('Sair', 'discreto', sair))]);
+    tentar.focus();
+  }
+  const semConexao = e => categoria(e) === 'rede' || !!(e && e.name === 'AuthRetryableFetchError' && !e.status);
 
   // ---------------------------------------------------------------------
   // T1. Entrada
@@ -333,7 +412,7 @@
   function telaEntrada(op) {
     op = op || {};
     const col = telaSimples('Entrar', false, h('ul', { class: 'ajuda-entrada' },
-      h('li', null, h('span', { 'aria-hidden': 'true' }, '🔒'), h('span', null, 'Por segurança, nada fica guardado neste navegador: você entra de novo a cada vez que abre a página.')),
+      h('li', null, h('span', { 'aria-hidden': 'true' }, '🔒'), h('span', null, 'Por segurança, a sessão fica só nesta aba: ao fechar a aba, você entra de novo.')),
       h('li', null, h('span', { 'aria-hidden': 'true' }, '?'), h('span', null, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.'))));
     const cEmail = campoTexto('E-mail', { type: 'email', autocomplete: 'username', value: op.email || '' });
     const cSenha = campoTexto('Senha', { type: 'password', autocomplete: 'current-password' });
@@ -354,7 +433,7 @@
     const faixaSessao = op.sessaoTerminou
       ? h('div', { class: 'faixa', role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '⏱'),
         h('div', null, h('p', null, h('strong', null, 'A sua sessão terminou')),
-          h('p', null, 'Entre de novo para continuar. Por segurança, o painel não guarda a sessão neste navegador.')))
+          h('p', null, 'Entre de novo para continuar.')))
       : null;
     form.addEventListener('submit', async ev => {
       ev.preventDefault();
@@ -368,6 +447,7 @@
       cEmail.input.disabled = inpSenha.disabled = true;
       await ocupado(btn, 'Entrando...', async () => {
         let r;
+        ARM.naAba();
         try { r = await sb.auth.signInWithPassword({ email, password: senha }); } catch (e) { r = { error: e }; }
         if (r.error) {
           console.warn('[ta-gestao] entrada', r.error.code || r.error.status);
@@ -387,20 +467,28 @@
     (op.email ? inpSenha : cEmail.input).focus();
   }
 
-  // Decisão depois da senha (2.3)
-  async function decidirFator(email) {
+  // Decisão depois da senha (2.3). restaurada: sessão que veio da aba depois do F5.
+  async function decidirFator(email, restaurada) {
     let r;
     try { r = await sb.auth.mfa.listFactors(); } catch (e) { r = { error: e }; }
     if (r.error || !r.data) {
+      if (restaurada && semConexao(r.error)) return telaSemConexao();
       await encerrarSemRecarregar();
-      return telaEntrada({ email, erro: msgAuth(r.error) });
+      return restaurada ? telaEntrada({ sessaoTerminou: true }) : telaEntrada({ email, erro: msgAuth(r.error) });
     }
     const todos = r.data.all || [];
     const verificados = todos.filter(f => f.status === 'verified');
     const totpVer = verificados.filter(f => f.factor_type === 'totp');
     if (verificados.length === 0) return telaCadastro();
-    if (verificados.length === 1 && totpVer.length === 1) return telaCodigo(totpVer[0], email);
+    if (verificados.length === 1 && totpVer.length === 1) {
+      // o banco recusa aal1 de todo jeito; aqui é para não mostrar o painel sem o código
+      if (restaurada && (await nivelDaSessao()) === 'aal2') return carregarInicio();
+      return telaCodigo(totpVer[0], email);
+    }
     return telaBloqueio();
+  }
+  async function nivelDaSessao() {
+    try { const a = await sb.auth.mfa.getAuthenticatorAssuranceLevel(); return (a && a.data && a.data.currentLevel) || null; } catch (e) { return null; }
   }
 
   // Campo de código: um só, 6 números, aceita colar "123 456"
@@ -561,6 +649,7 @@
   // T4. Acesso não liberado
   // ---------------------------------------------------------------------
   function telaAtivacaoPendente() {
+    ARM.soMemoria(); // acesso negado: a sessão não sobrevive ao F5
     const col = telaSimples('Autenticador cadastrado', true);
     const c = S.cadastrado;
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
@@ -581,6 +670,7 @@
   }
 
   function telaNaoLiberado() {
+    ARM.soMemoria(); // acesso negado (na entrada ou no meio do uso): a sessão não sobrevive ao F5
     const col = telaSimples('Acesso não liberado', true);
     const msg = h('div', { class: 'msg-erro', role: 'alert' });
     const btn = botao('Conferir de novo', '', () => ocupado(btn, 'Conferindo...', async () => {
@@ -592,6 +682,7 @@
     const apagar = botao('Apagar o autenticador e cadastrar outro', 'perigo', () => {
       const d = janela('Apagar o autenticador?');
       const ok = botao('Apagar e cadastrar outro', 'perigo', () => ocupado(ok, 'Apagando...', async () => {
+        ARM.soMemoria();
         try {
           const lf = await sb.auth.mfa.listFactors();
           for (const f of ((lf.data && lf.data.all) || []).filter(x => x.factor_type === 'totp')) {
@@ -621,6 +712,7 @@
   }
 
   function telaBloqueio() {
+    ARM.soMemoria();
     const col = telaSimples('Acesso bloqueado');
     const b = botao('Sair', '', sair);
     anexar(col, [h('h2', null, h('span', { 'aria-hidden': 'true' }, '🔒 '), 'Acesso bloqueado por segurança'),
@@ -1820,11 +1912,12 @@
   }
 
   // ---------------------------------------------------------------------
-  // Início: sempre sem sessão (nada fica guardado)
+  // Início: com sessão guardada nesta aba (F5), confere e volta à rota; sem ela, entrada
   // ---------------------------------------------------------------------
   app.hidden = false;
   const veioDeJ1 = location.hash === '#sessao-terminou';
   S.rotaPedida = veioDeJ1 ? '' : location.hash;
   if (veioDeJ1) history.replaceState(null, '', BASE);
-  telaEntrada({ sessaoTerminou: veioDeJ1 });
+  if (!veioDeJ1 && haviaSessao) retomarSessao();
+  else telaEntrada({ sessaoTerminou: veioDeJ1 });
 })();

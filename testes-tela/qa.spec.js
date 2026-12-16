@@ -2,7 +2,7 @@
 // Mesmo padrão de tela.spec.js: Supabase simulado por page.route, dados fictícios, nada vai à rede.
 const { test, expect } = require('@playwright/test');
 const fs = require('fs');
-const { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
+const { montar, entrarComSenha, conferirArmazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
 
 const OUTRO = '00000000-0000-4000-8000-000000000002';
 const NOVO = '00000000-0000-4000-8000-000000000003';
@@ -38,10 +38,9 @@ const semXss = async page => {
 
 test.afterEach(async () => {
   if (!pagina || pagina.isClosed()) return;
-  const a = await armazenamento(pagina);
-  expect(a).toEqual({ local: [], sessao: [], idb: [], cookies: '' });
-  // Cache Storage e service worker também (7.1)
-  expect(await pagina.evaluate(async () => [(await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length])).toEqual([0, 0]);
+  // 7.1: só a chave de sessão da página no sessionStorage; nada em localStorage, cookies,
+  // IndexedDB, Cache Storage ou service worker
+  await conferirArmazenamento(pagina);
   expect(await pagina.evaluate(() => window.__csp)).toEqual([]);
   expect(est.errosPagina || []).toEqual([]);
   for (const c of est.chamadas) expect(c.perfil).toBe('time_agentes_api');
@@ -309,4 +308,5 @@ test('sair: encerra no servidor e volta à entrada sem mensagem', async ({ page 
   await expect(page.getByText('A sua sessão terminou')).toHaveCount(0);
   expect(est.logout).toBe(1);
   expect(page.url()).toBe(PAGINA);
+  await conferirArmazenamento(page, { vazio: true });
 });
