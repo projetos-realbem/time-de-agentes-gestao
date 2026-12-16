@@ -1117,6 +1117,9 @@
   // Catálogo na ordem do fluxo de trabalho. Código = o que o banco manda (LEIAME, fase 2).
   // fator: horas de uma squad humana por hora de execução concluída (decisão de 15/12/2026);
   // nulo = sem estimativa (fica fora da soma).
+  // Há uma CÓPIA desta lista (código, nome e linha de apoio) em docs/monitor.js, a página pública
+  // do monitor, que não carrega este arquivo. Mudar as duas juntas: testes-tela/monitor.spec.js
+  // confere que são iguais.
   const AGENTES = [
     ['product-owner', 'Product Owner', 'Escreve os requisitos', 22],
     ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', null],
@@ -2438,6 +2441,8 @@
     const sec = h('section', { 'aria-labelledby': 'vit-ativ-t', class: 'vitrine-ativ' },
       h('h2', { id: 'vit-ativ-t', class: 'titulo-secao' }, 'Atividade dos agentes na vitrine pública'),
       h('p', { class: 'small muted' }, 'Quando ligada, a página pública mostra, por agente, quantos estão rodando agora e quantas execuções houve hoje. Sem pessoa, apelido, projeto nem horário.'),
+      h('p', { class: 'small muted' }, 'Os mesmos números aparecem no modo monitor, a página pública para deixar aberta numa tela da equipe, sem login: ',
+        h('a', { href: 'monitor.html', target: '_blank', rel: 'noopener noreferrer' }, 'abrir o modo monitor'), ' (abre em outra aba).'),
       area);
     async function ler() {
       const tok = S.navTok;

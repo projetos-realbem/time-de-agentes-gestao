@@ -8,6 +8,32 @@ Backlog central dos projetos (fase 1) e, depois, a atividade dos agentes (fase 2
 - Testes de banco: `supabase/tests/time_agentes/rodar.sh` (Docker local)
 - Página de gestão (backlog central, fase 1; atividade dos agentes, fase 2): `docs/`, publicada pelo GitHub Pages a partir da pasta `docs/` da `main` em https://projetos-realbem.github.io/time-de-agentes-gestao/ (só depois do gate de segurança da tela, G7)
 - Testes de tela da página: `testes-tela/` (`npm ci && npx playwright test`; usa o Chrome instalado; o Supabase é simulado e nada sai para a rede)
+- Modo monitor (página pública para a tela da equipe, sem login): https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.html (seção "Modo monitor" abaixo)
+
+## Modo monitor
+
+Página pública, sem login, para deixar aberta num monitor da equipe: os dez agentes em cima (quem está rodando agora e quantas execuções cada um teve hoje) e os totais embaixo (hoje e, se houver projeto marcado como vitrine pública, os números do backlog, somados). Lê só a `time_agentes_api.vitrine()`, a cada 30 segundos. Sem a atividade ligada na vitrine (Administração › Projetos e vitrine), os cartões mostram "—" e uma faixa explica que a atividade não está publicada.
+
+**Monitor da equipe**
+1. No computador ligado ao monitor, abra https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.html no Chrome ou no Edge.
+2. Clique em **"Tela cheia"** no canto de cima da página (ou aperte F11; no Mac, Control+Command+F).
+3. Pronto. A página atualiza sozinha a cada 30 s, não pede login e não guarda nada no computador.
+
+**Para a tela não apagar**
+- A própria página pede ao navegador para manter a tela ligada enquanto ela estiver visível (Chrome e Edge atendem; Safari e Firefox, conforme a versão). Se o navegador recusar, o rodapé avisa.
+- Mesmo assim, ajuste o computador: **Windows**: Configurações › Sistema › Energia › "Desligar a tela" = Nunca, e Proteção de tela = Nenhuma. **Mac**: Ajustes › Tela de bloqueio › "Desligar a tela quando inativo" = Nunca, e Proteção de tela = Nunca.
+- Deixe a **hora automática** do computador ligada: o "Atualizado às" usa o relógio dele.
+- Sala muito clara ou projetor: use https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.html?tema=claro (o escuro é o padrão e não segue o tema do sistema).
+- Opcional, para abrir sozinho ao ligar o computador: Chrome em modo quiosque (`chrome --kiosk https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.html`).
+
+Como a página se comporta (especificação `painel-monitor-spec.md`, aprovada em 16/12/2026):
+- Leitura logo ao abrir e depois 30 s após o fim da anterior, com 10 s de limite por leitura; leituras extras quando a aba volta a ficar visível, quando a rede volta e às 0h00min30s (a data de "hoje" só muda junto com os dados dessa leitura). Recarrega sozinha às 4h, se a última leitura deu certo (senão, logo depois da próxima que der).
+- Sem leitura boa: até 2 min nada muda; de 2 a 5 min aparece "⚠ Sem conexão desde ..."; com 5 min ou mais os dados ficam marcados como antigos ("RODAVA ÀS 14:32" no lugar de "RODANDO"). Volta ao normal na primeira leitura boa.
+- Agente que a página ainda não conhece (agente novo no plugin) não ganha cartão, mas entra nos totais, com aviso no rodapé. A lista `AGENTES` do `docs/monitor.js` é cópia da do `docs/app.js` (o monitor não carrega o `app.js`): mudar as duas juntas; o teste `monitor.spec.js` confere.
+- Nada de pessoa, horário de execução ou projeto da execução: a vitrine não devolve. O ponteiro do mouse some depois de 3 s parado.
+- Celular ou tela em pé: vira uma página comum, com rolagem.
+
+Arquivos: `docs/monitor.html`, `docs/monitor.css` e `docs/monitor.js`, com a mesma política de conteúdo da gestão (cada arquivo pelo endereço completo, `connect-src` só para o Supabase do Lab Dame, Trusted Types). Usa `fetch` direto na RPC, com a chave pública de `docs/config.js`, sem supabase-js: não cria sessão e não grava nem lê nada em `localStorage`, `sessionStorage` (inclusive a chave `ta-gestao` da gestão), cookies, IndexedDB ou cache. Testes: `testes-tela/monitor.spec.js`.
 
 ## Página de gestão: atividade dos agentes (fase 2)
 
