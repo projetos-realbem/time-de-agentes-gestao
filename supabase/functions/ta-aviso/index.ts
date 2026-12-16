@@ -7,10 +7,16 @@
 // (por apelido, por origem e no total). Comparação em tempo constante.
 // verify_jwt = false no config.toml (quem chama não tem login do Supabase).
 //
-// Entrada (POST, JSON, até 2 KB): exatamente tipo, agente, pasta, apelido, versao,
-// sessao, execucao (texto; ver validar.ts). Qualquer outro campo: recusa.
-// A origem (endereço de rede) é embaralhada aqui com TA_AVISO_SAL (HMAC) antes de
-// ir ao banco, que só a usa para o limite por origem.
+// Entrada (POST, JSON, até 2 KB): a lista fechada do tipo (inicio, fim, falha,
+// fim_sessao; ver validar.ts), tudo texto. Qualquer outro campo: recusa.
+// A origem (endereço de rede: o ÚLTIMO valor do x-forwarded-for, ver enderecoDe)
+// e o apelido do contador são embaralhados aqui com TA_AVISO_SAL (HMAC) antes de
+// ir ao banco, que só os usa para os limites por origem e por apelido.
+//
+// Modo de conferência (cabeçalho x-ta-conferir: origem, com a chave certa): não
+// lê o corpo e não chama o banco; responde só resumos curtos (HMAC) de cada
+// cabeçalho candidato a origem, para conferir com uma chamada real, com
+// cabeçalhos forjados, qual deles o cliente consegue mudar (LEIAME).
 //
 // Saída: {resultado} e, na recusa, {motivo} com um código. Nunca conteúdo.
 // Registro (console): só códigos. Nunca a chave, o corpo, o apelido, a pasta nem o endereço.
@@ -18,7 +24,9 @@
 // Variáveis: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (injetadas pelo Supabase),
 // TA_AVISO_CHAVE e TA_AVISO_SAL (segredos criados pelo dono; ver o LEIAME).
 // Publicar SEMPRE pelo nome: supabase functions deploy ta-aviso
-import { chaveConfere, enderecoDe, origemEmbaralhada, TAMANHO_MAX, validarAviso } from './validar.ts'
+import {
+  apelidoEmbaralhado, candidatosDeOrigem, chaveConfere, enderecoDe, origemEmbaralhada, TAMANHO_MAX, validarAviso,
+} from './validar.ts'
 import type { Aviso } from './validar.ts'
 
 function resposta(status: number, corpo: Record<string, unknown>): Response {
@@ -29,7 +37,7 @@ function resposta(status: number, corpo: Record<string, unknown>): Response {
 }
 
 /** Chama time_agentes_api.receber_aviso com a chave de serviço. */
-async function gravar(aviso: Aviso, origem: string): Promise<Record<string, unknown> | null> {
+async function gravar(aviso: Aviso, origem: string, resumoApelido: string): Promise<Record<string, unknown> | null> {
   const url = Deno.env.get('SUPABASE_URL') ?? ''
   const chave = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
   if (!url || !chave) return null
@@ -44,7 +52,7 @@ async function gravar(aviso: Aviso, origem: string): Promise<Record<string, unkn
   const r = await fetch(`${url}/rest/v1/rpc/receber_aviso`, {
     method: 'POST',
     headers: cab,
-    body: JSON.stringify({ p_aviso: aviso, p_origem: origem }),
+    body: JSON.stringify({ p_aviso: aviso, p_origem: origem, p_resumo_apelido: resumoApelido }),
     signal: AbortSignal.timeout(5000),
   })
   if (!r.ok) return null
@@ -68,6 +76,23 @@ Deno.serve(async (req: Request) => {
     return resposta(401, { resultado: 'recusado', motivo: 'chave' })
   }
 
+  if (req.headers.get('x-ta-conferir') === 'origem') {
+    // nada é lido do corpo nem gravado; só 12 dígitos do HMAC de cada candidato
+    const c = candidatosDeOrigem(req.headers)
+    const curto = async (v: string | null) => v === null ? null : (await origemEmbaralhada(v, sal)).slice(0, 12)
+    console.log('ta-aviso: conferencia')
+    return resposta(200, {
+      resultado: 'conferencia',
+      usado: 'xff_ultimo',
+      origem: await curto(enderecoDe(req.headers.get('x-forwarded-for'))),
+      xff_quantos: c.xff_quantos,
+      xff_primeiro: await curto(c.xff_primeiro),
+      xff_ultimo: await curto(c.xff_ultimo),
+      cf_connecting_ip: await curto(c.cf_connecting_ip),
+      x_real_ip: await curto(c.x_real_ip),
+    })
+  }
+
   const tamanho = Number(req.headers.get('content-length') ?? '0')
   if (tamanho > TAMANHO_MAX) return resposta(413, { resultado: 'recusado', motivo: 'tamanho' })
   const bruto = await req.text()
@@ -87,7 +112,7 @@ Deno.serve(async (req: Request) => {
   let r: Record<string, unknown> | null = null
   try {
     const origem = await origemEmbaralhada(enderecoDe(req.headers.get('x-forwarded-for')), sal)
-    r = await gravar(aviso, origem)
+    r = await gravar(aviso, origem, await apelidoEmbaralhado(aviso.apelido, sal))
   } catch (_e) {
     r = null
   }

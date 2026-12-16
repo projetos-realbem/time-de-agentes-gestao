@@ -5,7 +5,7 @@
 // conteúdo vaza no console nem na resposta.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
 
 const URL_F = 'https://exemplo.supabase.co/functions/v1/ta-aviso'
 const CHAVE = 'chave-de-envio-FICTICIA-0123456789abcdef'
@@ -38,7 +38,7 @@ const chamar = (corpo: unknown, opcoes: { chave?: string | null; metodo?: string
     body: metodo === 'POST' ? (opcoes.bruto ?? JSON.stringify(corpo)) : undefined }))
 }
 
-test('aviso válido: chama receber_aviso no perfil time_agentes_api só com os 7 campos e a origem embaralhada', async () => {
+test('aviso válido: chama receber_aviso no perfil time_agentes_api só com os 7 campos, a origem e o apelido embaralhados', async () => {
   const r = await chamar(valido())
   assert.equal(r.status, 200)
   assert.deepEqual(await r.json(), { resultado: 'aceito' })
@@ -47,11 +47,112 @@ test('aviso válido: chama receber_aviso no perfil time_agentes_api só com os 7
   assert.equal(c.headers['Content-Profile'], 'time_agentes_api')
   assert.equal(c.headers.apikey, 'sb_secret_FICTICIA')
   assert.equal(c.headers.Authorization, undefined)
-  assert.deepEqual(Object.keys(c.body).sort(), ['p_aviso', 'p_origem'])
+  assert.deepEqual(Object.keys(c.body).sort(), ['p_aviso', 'p_origem', 'p_resumo_apelido'])
   assert.deepEqual(c.body.p_aviso, valido())
-  const esperado = createHmac('sha256', SAL).update('203.0.113.9').digest('hex')
-  assert.equal(c.body.p_origem, esperado)
+  // origem: o ÚLTIMO valor do x-forwarded-for (o que o gateway acrescenta)
+  assert.equal(c.body.p_origem, createHmac('sha256', SAL).update('10.0.0.1').digest('hex'))
+  // B2: apelido do contador com HMAC (mesmo sal), em minúsculas; nunca SHA-256 puro
+  assert.equal(c.body.p_resumo_apelido, createHmac('sha256', SAL).update('apelido:zzapelido').digest('hex'))
+  assert.notEqual(c.body.p_resumo_apelido, createHash('sha256').update('zzapelido').digest('hex'))
   assert.doesNotMatch(JSON.stringify(c.body), /203\.0\.113|10\.0\.0\.1/)
+})
+
+test('apelido do contador: mesmo apelido em outra caixa dá o mesmo resumo; outro apelido, outro', async () => {
+  await chamar(valido({ apelido: 'ZZApelido' }))
+  const a = chamadasBanco.at(-1)!.body.p_resumo_apelido
+  await chamar(valido({ apelido: 'zzapelido' }))
+  const b = chamadasBanco.at(-1)!.body.p_resumo_apelido
+  await chamar(valido({ apelido: 'ZZOutro' }))
+  const c = chamadasBanco.at(-1)!.body.p_resumo_apelido
+  assert.equal(a, b)
+  assert.notEqual(a, c)
+  assert.match(String(a), /^[0-9a-f]{64}$/)
+})
+
+test('M1: origem não muda com x-forwarded-for forjado na frente; muda com o último', async () => {
+  await chamar(valido(), { ip: '198.51.100.1, 203.0.113.50' })
+  const a = chamadasBanco.at(-1)!.body.p_origem
+  await chamar(valido(), { ip: '198.51.100.2, 198.51.100.3, 203.0.113.50' })
+  const b = chamadasBanco.at(-1)!.body.p_origem
+  await chamar(valido(), { ip: '203.0.113.50' })
+  const c = chamadasBanco.at(-1)!.body.p_origem
+  await chamar(valido(), { ip: '198.51.100.1, 203.0.113.51' })
+  const d = chamadasBanco.at(-1)!.body.p_origem
+  assert.equal(a, b)
+  assert.equal(a, c)
+  assert.notEqual(a, d)
+})
+
+test('M1: cf-connecting-ip e x-real-ip forjados não mudam a origem (só o último do x-forwarded-for vale)', async () => {
+  const h = (extra: Record<string, string>) => tratar!(new Request(URL_F, { method: 'POST',
+    headers: { 'x-ta-chave': CHAVE, 'x-forwarded-for': '203.0.113.60', ...extra }, body: JSON.stringify(valido()) }))
+  await h({})
+  const a = chamadasBanco.at(-1)!.body.p_origem
+  await h({ 'cf-connecting-ip': '198.51.100.9', 'x-real-ip': '198.51.100.10' })
+  assert.equal(chamadasBanco.at(-1)!.body.p_origem, a)
+})
+
+test('tipos: fim com resultado, falha e fim_sessao aceitos com a lista deles; fora da lista, recusa', async () => {
+  const base = { agente: 'arquiteto', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1 }
+  const bons = [
+    valido({ tipo: 'fim', resultado: 'ok' }), valido({ tipo: 'fim', resultado: 'falhou' }),
+    valido({ tipo: 'fim', resultado: 'interrompido' }),
+    { tipo: 'falha', ...base, resultado: 'falhou' }, { tipo: 'falha', ...base, resultado: 'interrompido' },
+    { tipo: 'fim_sessao', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1 },
+  ]
+  for (const b of bons) {
+    const r = await chamar(b)
+    assert.equal(r.status, 200, JSON.stringify(b))
+    assert.deepEqual(chamadasBanco.at(-1)!.body.p_aviso, b)
+  }
+  const antes = chamadasBanco.length
+  const ruins = [
+    valido({ tipo: 'fim' }),                                  // fim sem resultado
+    valido({ tipo: 'fim', resultado: 'sem_sinal' }), valido({ tipo: 'fim', resultado: 'OK' }),
+    valido({ resultado: 'ok' }),                              // início com resultado
+    { tipo: 'falha', ...base, resultado: 'ok' },              // falha com ok
+    { tipo: 'falha', ...base },                               // falha sem resultado
+    { tipo: 'falha', ...base, resultado: 'falhou', execucao: ID2 },
+    { tipo: 'falha', ...base, resultado: 'falhou', pasta: 'ZZPastaSecreta' },
+    { tipo: 'falha', ...base, agente: 'general-purpose', resultado: 'falhou' },
+    { tipo: 'fim_sessao', ...base },                          // fim_sessao com agente
+    { tipo: 'fim_sessao', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1, motivo: 'ZZMOTIVO' },
+    { tipo: 'fim_sessao', apelido: 'ZZApelido', versao: '1.4.0' },
+    { tipo: 'constructor', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1 },
+    { tipo: '__proto__', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1 },
+  ]
+  for (const c of ruins) {
+    const r = await chamar(c)
+    assert.equal(r.status, 400, JSON.stringify(c))
+  }
+  assert.equal(chamadasBanco.length, antes)
+})
+
+test('modo de conferência: com a chave, responde resumos curtos dos candidatos, sem ler o corpo nem chamar o banco', async () => {
+  const antes = chamadasBanco.length
+  const conf = (h: Record<string, string>) => tratar!(new Request(URL_F, { method: 'POST',
+    headers: { 'x-ta-chave': CHAVE, 'x-ta-conferir': 'origem', ...h }, body: 'ZZCORPO não é json' }))
+  const r1 = await conf({ 'x-forwarded-for': '198.51.100.1, 203.0.113.70', 'cf-connecting-ip': '198.51.100.20' })
+  assert.equal(r1.status, 200)
+  const j1 = await r1.json()
+  assert.deepEqual(Object.keys(j1).sort(), ['cf_connecting_ip', 'origem', 'resultado', 'usado', 'x_real_ip', 'xff_primeiro',
+    'xff_quantos', 'xff_ultimo'])
+  assert.equal(j1.resultado, 'conferencia')
+  assert.equal(j1.usado, 'xff_ultimo')
+  assert.equal(j1.xff_quantos, 2)
+  assert.equal(j1.x_real_ip, null)
+  assert.equal(j1.origem, j1.xff_ultimo)
+  assert.equal(j1.origem, createHmac('sha256', SAL).update('203.0.113.70').digest('hex').slice(0, 12))
+  for (const k of ['origem', 'xff_primeiro', 'xff_ultimo', 'cf_connecting_ip']) assert.match(j1[k], /^[0-9a-f]{12}$/)
+  const r2 = await (await conf({ 'x-forwarded-for': '198.51.100.2, 203.0.113.70', 'cf-connecting-ip': '198.51.100.21' })).json()
+  assert.notEqual(r2.xff_primeiro, j1.xff_primeiro)
+  assert.notEqual(r2.cf_connecting_ip, j1.cf_connecting_ip)
+  assert.equal(r2.origem, j1.origem)
+  assert.doesNotMatch(JSON.stringify([j1, r2]), /198\.51|203\.0/)
+  // sem a chave: 401 como sempre
+  const r3 = await tratar!(new Request(URL_F, { method: 'POST', headers: { 'x-ta-conferir': 'origem' }, body: '{}' }))
+  assert.equal(r3.status, 401)
+  assert.equal(chamadasBanco.length, antes)
 })
 
 test('origem: mesmo endereço dá o mesmo valor; outro endereço, outro valor; sem cabeçalho, valor fixo', async () => {
@@ -151,8 +252,8 @@ test('nada de conteúdo no console: nem chave, corpo, apelido, pasta, endereço 
   const tudo = logs.join('\n')
   assert.ok(logs.length > 0)
   for (const proibido of [CHAVE, SAL, 'ZZApelido', 'ZZPastaSecreta', 'ZZPEDIDO', 'ZZRESPOSTA', '203.0.113', '198.51.100',
-    'example.com', 'Users', 'ZZQUALQUER', 'sb_secret']) {
+    'example.com', 'Users', 'ZZQUALQUER', 'sb_secret', 'ZZCORPO', 'ZZMOTIVO']) {
     assert.ok(!tudo.includes(proibido), proibido)
   }
-  for (const l of logs) assert.match(l, /^ta-aviso: (recusado \((chave|formato|limite)\)|erro ao gravar|segredos ausentes)$/)
+  for (const l of logs) assert.match(l, /^ta-aviso: (recusado \((chave|formato|limite)\)|erro ao gravar|segredos ausentes|conferencia)$/)
 })
