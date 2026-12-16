@@ -25,7 +25,7 @@ const CODIGO = '123456';
 
 const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 
-// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha,
+// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | promessa | {__status, body} }, refreshFalha,
 //            noContexto: simula no contexto inteiro (vale também para abas novas) }
 // est (mutável durante o teste): refreshFalha, sessaoEncerrada (o servidor não reconhece mais a sessão), userRede (sem conexão em /user)
 async function montar(page, cenario) {
@@ -112,7 +112,9 @@ async function montar(page, cenario) {
       est.chamadas.push({ nome, args: corpo, perfil: req.headers()['content-profile'] });
       const h = cenario.rpc && cenario.rpc[nome];
       if (!h) return json(route, 404, { code: 'PGRST202', message: 'nao simulado' });
-      const r = typeof h === 'function' ? h(corpo, est) : h;
+      // a resposta pode ser uma promessa (para o estado "carregando" e respostas fora de ordem)
+      const r = await (typeof h === 'function' ? h(corpo, est) : h);
+      if (page.isClosed()) return;
       if (r && r.__status) return json(route, r.__status, r.body);
       return json(route, 200, r);
     }
@@ -125,6 +127,31 @@ async function montar(page, cenario) {
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   });
   return est;
+}
+
+// atividade_execucoes no contrato da fase 2 depois do gate (M2): devolve uma função para o cenário.rpc.
+// - apelido em cada linha só quando p_apelido vem (comparação exata, sem maiúsculas);
+// - com o filtro de apelido, página sempre de 100 e sem total; sem ele, p_limite (até 100) e total;
+// - cursor "c" + posição em hexadecimal; projetos_90_dias na primeira página (sem cursor).
+// todas: [{ agente, projeto, projeto_nome, apelido, situacao, inicio, fim, duracao_seg }], da mais recente para a mais antiga.
+function execucoesContrato(todas, projetos90) {
+  return a => {
+    const ap = a.p_apelido ? String(a.p_apelido).toLowerCase() : null;
+    const filtradas = todas.filter(x => (!a.p_agente || x.agente === a.p_agente) && (!a.p_projeto || x.projeto === a.p_projeto)
+      && (!a.p_situacoes || a.p_situacoes.indexOf(x.situacao) >= 0) && (!ap || String(x.apelido || '').toLowerCase() === ap));
+    const lim = ap ? 100 : Math.min(100, Number(a.p_limite) || 100);
+    const ini = a.p_cursor ? parseInt(String(a.p_cursor).slice(1), 16) : 0;
+    const fatia = filtradas.slice(ini, ini + lim).map(x => {
+      const l = Object.assign({}, x);
+      if (!ap) delete l.apelido;
+      return l;
+    });
+    const temMais = filtradas.length > ini + lim;
+    const r = { execucoes: fatia, tem_mais: temMais, proximo: temMais ? 'c' + (ini + lim).toString(16) : null };
+    if (!ap) r.total = filtradas.length;
+    if (!a.p_cursor) r.projetos_90_dias = projetos90 || [];
+    return r;
+  };
 }
 
 async function entrarComSenha(page, senha) {
@@ -144,10 +171,12 @@ async function armazenamento(page) {
   }));
 }
 
-// Regra 7.1 (16/12/2026): no sessionStorage, só a chave de sessão da página, e só com a sessão do
-// Supabase dentro; nada em localStorage, cookies, IndexedDB, Cache Storage ou service worker.
+// Regra 7.1 (16/12/2026): no sessionStorage, só a chave de sessão da página, só com a sessão do
+// Supabase dentro, e o horário do último uso (CHAVE_USO, só junto com a sessão); nada em
+// localStorage, cookies, IndexedDB, Cache Storage ou service worker.
 // opcoes.vazio: o sessionStorage também tem de estar vazio (depois de sair, sessão terminada etc.).
 const CHAVE = 'ta-gestao';
+const CHAVE_USO = 'ta-gestao-ultimo-uso';
 const CAMPOS_SESSAO = ['access_token', 'expires_at', 'expires_in', 'refresh_token', 'token_type', 'user'];
 async function conferirArmazenamento(page, opcoes) {
   const a = await armazenamento(page);
@@ -157,7 +186,11 @@ async function conferirArmazenamento(page, opcoes) {
   expect(a.caches).toBe(0);
   expect(a.sw).toBe(0);
   if (opcoes && opcoes.vazio) expect(a.sessao).toEqual([]);
-  else expect(a.sessao.filter(k => k !== CHAVE)).toEqual([]);
+  else expect(a.sessao.filter(k => k !== CHAVE && k !== CHAVE_USO)).toEqual([]);
+  if (a.sessao.includes(CHAVE_USO)) {
+    expect(a.sessao).toContain(CHAVE); // o horário só fica enquanto há sessão
+    expect(await page.evaluate(k => sessionStorage.getItem(k), CHAVE_USO)).toMatch(/^[0-9]{13}$/);
+  }
   if (a.sessao.includes(CHAVE)) {
     const v = JSON.parse(await page.evaluate(k => sessionStorage.getItem(k), CHAVE));
     expect(Object.keys(v).sort().filter(k => !CAMPOS_SESSAO.includes(k))).toEqual([]);
@@ -167,4 +200,14 @@ async function conferirArmazenamento(page, opcoes) {
 }
 const sessaoGuardada = page => page.evaluate(k => sessionStorage.getItem(k), CHAVE);
 
-module.exports = { montar, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+// O relógio controlável do Playwright troca o window.performance por um falso, em que
+// getEntriesByType devolve [] (a página trata como "não é F5" e apaga a sessão guardada). Aqui o
+// falso passa a ler o tipo de navegação verdadeiro, guardado antes de o relógio entrar; o resto
+// segue controlado. opcoes: as mesmas de page.clock.install (ex.: { time }).
+async function instalarRelogio(page, opcoes) {
+  await page.addInitScript(() => { const real = performance; const f = real.getEntriesByType.bind(real); Object.defineProperty(window, '__tipoNavReal', { value: f }); });
+  await page.clock.install(opcoes);
+  await page.addInitScript(() => { try { performance.getEntriesByType = t => window.__tipoNavReal(t); } catch (e) { /* segue */ } });
+}
+
+module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
