@@ -1,7 +1,7 @@
 // Testes acrescentados pelo QA na revisão do adendo v2 (entrada com a marca e visão geral), 15/12/2026.
 // Mesmo padrão de tela.spec.js e qa.spec.js: Supabase simulado por page.route, dados fictícios, nada vai à rede.
 const { test, expect } = require('@playwright/test');
-const { montar, entrarComSenha, armazenamento, PAGINA, CODIGO } = require('./simulador');
+const { montar, entrarComSenha, conferirArmazenamento, PAGINA, CODIGO } = require('./simulador');
 
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
 const copiaEm = (iso, alertas) => ({
@@ -29,8 +29,9 @@ async function entrarCompleto(page) {
 
 test.afterEach(async () => {
   if (!pagina || pagina.isClosed()) return;
-  expect(await armazenamento(pagina)).toEqual({ local: [], sessao: [], idb: [], cookies: '' });
-  expect(await pagina.evaluate(async () => [(await caches.keys()).length, (await navigator.serviceWorker.getRegistrations()).length])).toEqual([0, 0]);
+  // 7.1: só a chave de sessão da página no sessionStorage; nada em localStorage, cookies,
+  // IndexedDB, Cache Storage ou service worker
+  await conferirArmazenamento(pagina);
   expect(await pagina.evaluate(() => window.__csp)).toEqual([]);
   expect(est.errosPagina || []).toEqual([]);
   for (const c of est.chamadas) expect(c.perfil).toBe('time_agentes_api');

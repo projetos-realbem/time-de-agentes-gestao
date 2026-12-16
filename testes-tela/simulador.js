@@ -4,6 +4,7 @@
 // - Qualquer outro endereço é recusado: nada sai para a rede.
 // Dados fictícios: e-mails em example.com, ids inventados.
 const fs = require('fs');
+const { expect } = require('@playwright/test');
 const path = require('path');
 
 const PAGINA = 'https://projetos-realbem.github.io/time-de-agentes-gestao/';
@@ -24,7 +25,9 @@ const CODIGO = '123456';
 
 const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 
-// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha }
+// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha,
+//            noContexto: simula no contexto inteiro (vale também para abas novas) }
+// est (mutável durante o teste): refreshFalha, sessaoEncerrada (o servidor não reconhece mais a sessão), userRede (sem conexão em /user)
 async function montar(page, cenario) {
   const est = {
     fatores: (cenario.fatores || []).map(f => Object.assign({ factor_type: 'totp', created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, f)),
@@ -36,11 +39,12 @@ async function montar(page, cenario) {
   const erroAuth = (route, status, code, msg) => json(route, status, { code, error_code: code, msg: msg || code, message: msg || code });
 
   page.on('pageerror', e => { est.errosPagina = (est.errosPagina || []).concat(e.message); });
+  const alvo = cenario.noContexto ? page.context() : page;
 
   // tudo o que não for simulado é recusado
-  await page.route('**/*', route => route.abort());
+  await alvo.route('**/*', route => route.abort());
 
-  await page.route(PAGINA + '**', route => {
+  await alvo.route(PAGINA + '**', route => {
     const u = new URL(route.request().url());
     let rel = decodeURIComponent(u.pathname.replace('/time-de-agentes-gestao/', '')) || 'index.html';
     if (rel.endsWith('/')) rel += 'index.html';
@@ -49,7 +53,7 @@ async function montar(page, cenario) {
     return route.fulfill({ status: 200, contentType: TIPOS[path.extname(arq)] || 'application/octet-stream', body: fs.readFileSync(arq) });
   });
 
-  await page.route(SUPA + '/**', async route => {
+  await alvo.route(SUPA + '/**', async route => {
     const req = route.request();
     const u = new URL(req.url());
     const m = req.method();
@@ -64,10 +68,22 @@ async function montar(page, cenario) {
       return json(route, 200, sessao());
     }
     if (p === '/auth/v1/token' && u.searchParams.get('grant_type') === 'refresh_token') {
-      if (cenario.refreshFalha) return erroAuth(route, 400, 'refresh_token_not_found', 'Invalid Refresh Token');
+      est.renovacoes = (est.renovacoes || 0) + 1;
+      if (cenario.refreshFalha || est.refreshFalha) return erroAuth(route, 400, 'refresh_token_not_found', 'Invalid Refresh Token');
       return json(route, 200, sessao());
     }
-    if (p === '/auth/v1/user' && m === 'GET') return json(route, 200, user());
+    if (p === '/auth/v1/user' && m === 'GET') {
+      // confere o token como o servidor: vencido ou de sessão encerrada é recusado
+      est.consultasUser = (est.consultasUser || 0) + 1;
+      if (est.userRede) return route.abort('internetdisconnected');
+      const tok = String(req.headers()['authorization'] || '').replace(/^Bearer /, '');
+      let carga = null;
+      try { carga = JSON.parse(Buffer.from(tok.split('.')[1] || '', 'base64url').toString()); } catch (e) { carga = null; }
+      if (!carga || carga.sub !== USER_ID) return erroAuth(route, 403, 'bad_jwt', 'invalid JWT');
+      if (est.sessaoEncerrada) return erroAuth(route, 403, 'session_not_found', 'Session from session_id claim in JWT does not exist');
+      if (carga.exp * 1000 < Date.now()) return erroAuth(route, 403, 'bad_jwt', 'invalid JWT: token is expired');
+      return json(route, 200, user());
+    }
     if (p === '/auth/v1/logout') { est.logout++; return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*' } }); }
     if (p === '/auth/v1/factors' && m === 'POST') {
       const id = '00000000-0000-4000-8000-0000000000f' + (est.enrolls.length + 1);
@@ -104,7 +120,7 @@ async function montar(page, cenario) {
   });
 
   // violações da política de conteúdo, para conferir no fim de cada teste
-  await page.addInitScript(() => {
+  await alvo.addInitScript(() => {
     window.__csp = [];
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   });
@@ -117,13 +133,38 @@ async function entrarComSenha(page, senha) {
   await page.getByRole('button', { name: 'Entrar', exact: true }).click();
 }
 
-// armazenamento do navegador criado pela página (deve ficar vazio)
+// armazenamento do navegador criado pela página
 async function armazenamento(page) {
   return page.evaluate(async () => ({
     local: Object.keys(localStorage), sessao: Object.keys(sessionStorage),
     idb: indexedDB.databases ? (await indexedDB.databases()).map(d => d.name) : [],
-    cookies: document.cookie
+    cookies: document.cookie,
+    caches: window.caches ? (await caches.keys()).length : 0,
+    sw: navigator.serviceWorker ? (await navigator.serviceWorker.getRegistrations()).length : 0
   }));
 }
 
-module.exports = { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+// Regra 7.1 (16/12/2026): no sessionStorage, só a chave de sessão da página, e só com a sessão do
+// Supabase dentro; nada em localStorage, cookies, IndexedDB, Cache Storage ou service worker.
+// opcoes.vazio: o sessionStorage também tem de estar vazio (depois de sair, sessão terminada etc.).
+const CHAVE = 'ta-gestao';
+const CAMPOS_SESSAO = ['access_token', 'expires_at', 'expires_in', 'refresh_token', 'token_type', 'user'];
+async function conferirArmazenamento(page, opcoes) {
+  const a = await armazenamento(page);
+  expect(a.local).toEqual([]);
+  expect(a.idb).toEqual([]);
+  expect(a.cookies).toBe('');
+  expect(a.caches).toBe(0);
+  expect(a.sw).toBe(0);
+  if (opcoes && opcoes.vazio) expect(a.sessao).toEqual([]);
+  else expect(a.sessao.filter(k => k !== CHAVE)).toEqual([]);
+  if (a.sessao.includes(CHAVE)) {
+    const v = JSON.parse(await page.evaluate(k => sessionStorage.getItem(k), CHAVE));
+    expect(Object.keys(v).sort().filter(k => !CAMPOS_SESSAO.includes(k))).toEqual([]);
+    expect(typeof v.access_token).toBe('string');
+  }
+  return a;
+}
+const sessaoGuardada = page => page.evaluate(k => sessionStorage.getItem(k), CHAVE);
+
+module.exports = { montar, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
