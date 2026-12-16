@@ -787,6 +787,11 @@ test('administração: atividade na vitrine pública liga com confirmação e de
   await page.getByRole('link', { name: 'Administração' }).click();
   const sw = page.getByRole('switch', { name: /Atividade na vitrine pública/ });
   await expect(sw).toHaveAttribute('aria-checked', 'false');
+  // o modo monitor (página pública) abre em outra aba, sem levar a sessão (noopener)
+  const monitor = page.getByRole('link', { name: 'abrir o modo monitor' });
+  await expect(monitor).toHaveAttribute('href', 'monitor.html');
+  await expect(monitor).toHaveAttribute('target', '_blank');
+  await expect(monitor).toHaveAttribute('rel', 'noopener noreferrer');
   await sw.click();
   const jan = page.getByRole('dialog', { name: 'Ligar a atividade na vitrine pública?' });
   await expect(jan.getByText(/Não aparece pessoa, apelido, projeto nem horário\./)).toBeVisible();

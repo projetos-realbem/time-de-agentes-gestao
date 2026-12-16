@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src https://projetos-realbem.github.io/time-de-agentes-gestao/config.js https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.js; style-src https://projetos-realbem.github.io/time-de-agentes-gestao/monitor.css; img-src https://projetos-realbem.github.io/time-de-agentes-gestao/marca/realbem-claro.png https://projetos-realbem.github.io/time-de-agentes-gestao/marca/realbem-escuro.png; connect-src https://gcdrjkqexfbuenpkvovo.supabase.co; font-src 'none'; object-src 'none'; media-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Monitor · Time de agentes</title>
+<link rel="stylesheet" href="monitor.css">
+<script src="config.js" defer></script>
+<script src="monitor.js" defer></script>
+</head>
+<body>
+<noscript>Esta página precisa de JavaScript ligado.</noscript>
+<div id="tela" class="tela" hidden>
+  <header class="topo">
+    <img id="logo" class="logo" src="marca/realbem-escuro.png" alt="Realbem" width="480" height="86">
+    <h1>Time de agentes</h1>
+    <div class="quando">
+      <div class="data" id="data"></div>
+      <div class="situ" id="situ"></div>
+      <span class="sr" role="status" id="situ-anuncio"></span>
+    </div>
+    <button type="button" class="btn-cheia" id="btn-cheia">Tela cheia</button>
+  </header>
+  <section class="area-agentes" id="area-agentes" aria-labelledby="h-agentes">
+    <h2 class="sr" id="h-agentes">Agentes</h2>
+    <div id="faixa-agentes"></div>
+    <ul class="grade" id="grade"></ul>
+  </section>
+  <section class="totais" id="totais" aria-label="Totais"></section>
+  <footer class="rodape" id="rodape"></footer>
+</div>
+</body>
+</html>
