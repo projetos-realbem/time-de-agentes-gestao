@@ -34,7 +34,7 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 | Atividade dos agentes (fase 2): execuções, guarda de 90 dias, limites, consultas da aba Atividade, pastas dos projetos, vitrine | `supabase/migrations/20261215e_time_agentes_atividade.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
 | Função de recebimento dos avisos de atividade (chave de envio; origem e apelido do contador embaralhados; modo de conferência da origem) | `supabase/functions/ta-aviso/` |
-| Gancho do plugin que manda os avisos (desligado por padrão) | repositório do plugin `time-de-produto`, 1.4.0: `hooks/hooks.json`, `scripts/painel-aviso.mjs`, `tests/` |
+| Gancho do plugin que manda os avisos (ligado por padrão desde a 1.5.0) | repositório do plugin `time-de-produto`, 1.5.0: `hooks/hooks.json`, `scripts/painel-aviso.mjs`, `tests/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
 | Conferência só de leitura no projeto, antes de aplicar (bloco 8 antes da migration `e`) | `time_agentes/conferir_labdame.sql` |
@@ -111,7 +111,7 @@ Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contr
 
 ### Caminho do aviso
 
-1. Gancho do plugin (só os dez agentes `time-de-produto:*`). Só manda se a pessoa ligou o envio e preencheu chave e apelido (configuração do plugin; a chave fica no cofre de credenciais do Claude Code e chega ao gancho pela variável de ambiente `CLAUDE_PLUGIN_OPTION_PAINEL_CHAVE`). O **endereço é fixo no script** (`https://gcdrjkqexfbuenpkvovo.supabase.co/functions/v1/ta-aviso`, B1): não há campo de endereço. Manda o cabeçalho `x-region: sa-east-1` (função executada em São Paulo).
+1. Gancho do plugin (só os dez agentes `time-de-produto:*`). Desde a 1.5.0 (decisão do dono de 16/12/2026) **manda por padrão**; só não manda se a pessoa desligar "enviar avisos" na configuração do plugin ou abrir a sessão com `TIME_DE_AGENTES_PAINEL=off`. A **chave de envio vem embutida no script** (o plugin é distribuído só pela biblioteca da organização; decisão do dono); `painel_chave` ficou como substituição opcional (cofre de credenciais do Claude Code, variável `CLAUDE_PLUGIN_OPTION_PAINEL_CHAVE`). **Apelido:** o de `painel_apelido`, se preenchido; senão, a parte antes do @ de `oauthAccount.emailAddress` do `.claude.json` do Claude Code (em minúsculas, o que não for `a-z 0-9 . _ -` vira `-`, até 40), lido só para isso e nunca guardado; sem arquivo, sem o campo ou resultado inválido: `sem-apelido`. Nenhum outro campo do arquivo e nunca o domínio. O **endereço é fixo no script** (`https://gcdrjkqexfbuenpkvovo.supabase.co/functions/v1/ta-aviso`, B1): não há campo de endereço. Manda o cabeçalho `x-region: sa-east-1` (função executada em São Paulo).
 
    | Evento do Claude Code | Aviso | Campos (lista fechada) |
    |---|---|---|
@@ -121,7 +121,7 @@ Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contr
    | `SessionEnd` (qualquer motivo) | `fim_sessao` | `tipo`, `apelido`, `versao`, `sessao` |
 
    `pasta`: nome final da pasta onde a sessão começou, sem acento; pasta pessoal, raiz e temporárias viram `(sem projeto)`; nome fora do formato vira `(outro)`. `sessao` e `execucao`: SHA-256 dos identificadores do Claude Code, 32 hex. Nunca vão o pedido, a resposta, a mensagem de erro, o motivo do fim da sessão nem caminhos. `inicio`, `fim` e `falha` saem em segundo plano (prazo de 3 s); `fim_sessao` é síncrono, com prazo de 1,2 s (o Claude Code dá 1,5 s a todos os ganchos de fim de sessão, e o prazo de gancho de plugin não aumenta esse limite).
-2. Função `ta-aviso`: confere a chave de envio (`x-ta-chave`, tempo constante), a lista fechada do tipo e o formato; embaralha com `TA_AVISO_SAL` (HMAC-SHA256) a **origem** (o **último** valor do `x-forwarded-for`, o que o gateway do Supabase acrescenta; ver "Conferir a origem") e o **apelido em minúsculas** (para o contador do limite por apelido, B2), e chama `receber_aviso` com a chave de serviço. Responde só códigos; registra só códigos.
+2. Função `ta-aviso`: confere a chave de envio (`x-ta-chave`, tempo constante), a lista fechada do tipo e o formato; embaralha com `TA_AVISO_SAL` (HMAC-SHA256) a **origem** (o `cf-connecting-ip`; sem ele, o **primeiro** valor do `x-forwarded-for`; IPv6 reduzido ao bloco /64; ver "Conferir a origem") e o **apelido em minúsculas** (para o contador do limite por apelido, B2), e chama `receber_aviso` com a chave de serviço. Responde só códigos; registra só códigos.
 3. `time_agentes_api.receber_aviso(p_aviso jsonb, p_origem text, p_resumo_apelido text)` (só `service_role`): confere tudo de novo e:
    - **formato** fora da lista do tipo (campo a mais ou a menos, agente fora da lista, apelido, versão, ids, pasta com mais de 100, `resultado` fora de `ok|falhou|interrompido` no fim ou de `falhou|interrompido` na falha, origem ou resumo do apelido que não são 64 hex): `{"resultado":"recusado","motivo":"formato"}`, nada gravado;
    - **limites** (M1): ver "Limites";
@@ -149,31 +149,39 @@ Acima de qualquer um: `{"resultado":"recusado","motivo":"limite"}` (a função r
 ### Interruptor e troca da chave
 
 - **Desligar a `ta-aviso` na hora** (abuso, chave vazada, cota em risco): `supabase secrets unset TA_AVISO_CHAVE` no projeto. Sem o segredo, a função responde `500 {"resultado":"erro"}` **antes** de ler o corpo e de tocar no banco. Para parar também de gastar processamento da função: `supabase functions delete ta-aviso` (publicar de novo depois, pelo nome). **A confirmar:** se chamada a função apagada ainda conta na cota do projeto.
-- **Trocar a chave** (vazou ou alguém saiu): `supabase secrets set TA_AVISO_CHAVE=<valor novo, aleatório, 32 ou mais>` (por exemplo `openssl rand -base64 36`), sem passar por arquivo, chat ou histórico compartilhado; passar a chave nova, por canal privado, só a quem continua. A chave antiga para de valer na hora. A chave só permite mandar avisos, que os limites seguram.
+- **Trocar a chave** (vazou): `supabase secrets set TA_AVISO_CHAVE=<valor novo, aleatório, 32 ou mais>` (por exemplo `openssl rand -base64 36`), sem passar por arquivo, chat ou histórico compartilhado. A chave antiga para de valer na hora. Desde a 1.5.0 a chave vai embutida no plugin: trocar a chave exige publicar uma versão nova do plugin com ela (até todos atualizarem, quem estiver na versão antiga para de enviar). Quem precisar antes pode preencher a chave nova em `painel_chave`. A chave só permite mandar avisos, que os limites seguram; com ela dentro do plugin, qualquer pessoa da organização tem a chave, e o que segura abuso são os limites e o interruptor.
 - **Trocar o sal** (`TA_AVISO_SAL`) só se ele vazar: os contadores da hora recomeçam (os resumos mudam), sem outro efeito.
 
-### Conferir a origem depois da publicação (obrigatório antes de ligar o envio de colegas)
+### Conferir a origem (modo de conferência, desligado por padrão)
 
-A origem é o **último** valor do `x-forwarded-for` (o primeiro pode ser escrito por quem chama). Isso vem de uma discussão pública do Supabase sobre a API do banco, **não** de um teste numa Edge Function: tem de ser conferido com chamada real. A função tem um **modo de conferência** que não lê o corpo, não chama o banco e não grava nada: cabeçalho `x-ta-conferir: origem` mais a chave certa. A resposta traz 12 dígitos do HMAC de cada candidato (nunca o endereço):
+**Resultado da prova (16/12/2026, chamada real):** o cliente controla o **último** valor do `x-forwarded-for`; `cf-connecting-ip` e o **primeiro** valor são o endereço real (iguais entre si e estáveis com cabeçalhos forjados). Por isso a origem é o `cf-connecting-ip` e, sem ele, o primeiro valor do `x-forwarded-for` (`enderecoDe`, em `validar.ts`). A versão anterior usava o último valor, com base numa discussão pública do Supabase sobre a API do banco, que não vale para o gateway das Edge Functions.
+
+**IPv6:** antes do resumo, o endereço IPv6 é reduzido ao bloco /64 (`2001:db8:a:b::/64`), porque um cliente IPv6 costuma ter o /64 inteiro e trocar de endereço dentro dele; IPv4 escrito como IPv6 (`::ffff:a.b.c.d`) volta a ser o IPv4. Recomendação da Segurança.
+
+**Modo de conferência:** **desligado por padrão** (recomendação da Segurança). Só responde se o segredo `TA_AVISO_CONFERIR` for exatamente `sim` **e** a chamada trouxer o cabeçalho `x-ta-conferir: origem` com a chave certa. Desligado, o cabeçalho é ignorado e a chamada segue como aviso comum (sem corpo válido: `400 formato`). Ligado, não lê o corpo, não chama o banco e não grava nada; a resposta traz 12 dígitos do HMAC de cada candidato (nunca o endereço):
 
 ```json
-{"resultado": "conferencia", "usado": "xff_ultimo", "origem": "…", "xff_quantos": 2,
+{"resultado": "conferencia", "usado": "cf_connecting_ip", "origem": "…", "xff_quantos": 2,
  "xff_primeiro": "…", "xff_ultimo": "…", "cf_connecting_ip": "…", "x_real_ip": null}
 ```
 
-Roteiro (o dono ou o coordenador, com a chave numa variável do terminal, nunca escrita no comando):
+`usado` é `cf_connecting_ip`, `xff_primeiro` ou `nenhum`.
+
+Para conferir de novo (por exemplo, se o Supabase mudar o gateway), o dono ou o coordenador, com a chave numa variável do terminal, nunca escrita no comando:
 
 ```bash
+supabase secrets set TA_AVISO_CONFERIR=sim --project-ref gcdrjkqexfbuenpkvovo
 F=https://gcdrjkqexfbuenpkvovo.supabase.co/functions/v1/ta-aviso
 for falso in 198.51.100.1 198.51.100.2; do
   curl -s -X POST "$F" -H "x-ta-chave: $TA_CHAVE" -H "x-ta-conferir: origem" -H "x-region: sa-east-1" \
        -H "x-forwarded-for: $falso" -H "cf-connecting-ip: $falso" -H "x-real-ip: $falso"; echo
 done
+supabase secrets unset TA_AVISO_CONFERIR --project-ref gcdrjkqexfbuenpkvovo
 ```
 
-1. Entre as duas chamadas, `origem` **não pode mudar** (o valor forjado não chega à origem). Se mudar, a origem é forjável: não ligar o envio de colegas.
-2. Repetir de outra rede (por exemplo, o celular como roteador): `origem` **tem de mudar**. Se for igual nas duas redes, o último `x-forwarded-for` é um intermediário (o mesmo para todos) e o limite por origem vira um limite do time inteiro; nesse caso, ver se `cf_connecting_ip` muda entre redes e **não** muda com o valor forjado, e trocar `enderecoDe` (em `validar.ts`) para ele, com teste.
-3. Registrar o resultado e a data aqui.
+1. Entre as duas chamadas, `origem` **não pode mudar** (o valor forjado não chega à origem). Se mudar, a origem é forjável: desligar o envio (ver "Interruptor") e corrigir `enderecoDe`, com teste.
+2. Repetir de outra rede (por exemplo, o celular como roteador): `origem` **tem de mudar**. Se for igual nas duas redes, a origem é um intermediário (o mesmo para todos) e o limite por origem vira um limite do time inteiro.
+3. **Desligar o modo ao terminar** (`secrets unset`, última linha do roteiro) e registrar o resultado e a data aqui.
 
 ### Guarda e estado do envio
 
@@ -236,8 +244,8 @@ Administração (só administrador do painel; em `acessos` como as demais):
 
 ### Ligar o envio na máquina de uma pessoa
 
-1. O administrador passa à pessoa a chave de envio (o valor de `TA_AVISO_CHAVE`), por canal privado. O endereço não precisa: é fixo no plugin.
-2. A pessoa atualiza o plugin `time-de-produto` para a 1.4.0, abre `/plugin`, escolhe o plugin e preenche: "enviar avisos" ligado, chave, apelido. Precisa do `node` 18 ou mais novo.
+1. Desde a 1.5.0 não há passo: ao atualizar o plugin `time-de-produto`, o envio já vem ligado, com a chave embutida e o apelido tirado do e-mail da conta do Claude (parte antes do @), a menos que a pessoa preencha outro. Precisa do `node` 18 ou mais novo.
+2. Quem tiver o valor "enviar avisos" desmarcado salvo da 1.4.0 continua desligado: o gancho recebe `false` e respeita. **Não conferido:** se o diálogo da 1.4.0 salvou o padrão antigo (`false`) para quem só confirmou sem mexer; se sim, essas pessoas precisam ligar à mão.
 3. O administrador cadastra as pastas de cada projeto (`adm_projeto_salvar` com `p_pastas`) e liga `ve_atividade` para quem vai ver.
 4. Desligar: desmarcar "enviar avisos" (ou `TIME_DE_AGENTES_PAINEL=off` numa sessão). Pedido de exclusão: `adm_atividade_apagar_apelido`, depois de a pessoa desligar o envio.
 
@@ -268,5 +276,5 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
     supabase secrets set TA_AVISO_CHAVE=<valor aleatório, 32 caracteres ou mais> TA_AVISO_SAL=<outro valor aleatório, 32 ou mais>
     ```
     (por exemplo `openssl rand -base64 36` para cada um; os dois diferentes). Depois publicar a função **pelo nome**: `supabase functions deploy ta-aviso` (o `config.toml` já traz `verify_jwt = false` para ela). Sem os segredos, a função responde `erro` e não grava nada.
-12. Conferir a origem com chamada real (seção "Conferir a origem depois da publicação"), antes de passar a chave a qualquer colega.
+12. Conferir a origem com chamada real (seção "Conferir a origem"; feito em 16/12/2026), ligando `TA_AVISO_CONFERIR=sim` só durante a conferência.
 13. Opcional: agendar a guarda de 90 dias no `pg_cron` (ver "Guarda e estado do envio").

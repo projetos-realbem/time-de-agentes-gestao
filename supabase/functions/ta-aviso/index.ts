@@ -9,20 +9,25 @@
 //
 // Entrada (POST, JSON, até 2 KB): a lista fechada do tipo (inicio, fim, falha,
 // fim_sessao; ver validar.ts), tudo texto. Qualquer outro campo: recusa.
-// A origem (endereço de rede: o ÚLTIMO valor do x-forwarded-for, ver enderecoDe)
-// e o apelido do contador são embaralhados aqui com TA_AVISO_SAL (HMAC) antes de
-// ir ao banco, que só os usa para os limites por origem e por apelido.
+// A origem (endereço de rede: o cf-connecting-ip ou, sem ele, o PRIMEIRO valor do
+// x-forwarded-for; IPv6 pelo bloco /64; ver enderecoDe) e o apelido do contador
+// são embaralhados aqui com TA_AVISO_SAL (HMAC) antes de ir ao banco, que só os
+// usa para os limites por origem e por apelido.
 //
-// Modo de conferência (cabeçalho x-ta-conferir: origem, com a chave certa): não
-// lê o corpo e não chama o banco; responde só resumos curtos (HMAC) de cada
-// cabeçalho candidato a origem, para conferir com uma chamada real, com
-// cabeçalhos forjados, qual deles o cliente consegue mudar (LEIAME).
+// Modo de conferência: DESLIGADO por padrão. Só responde se o segredo
+// TA_AVISO_CONFERIR for exatamente "sim" E a chamada vier com o cabeçalho
+// x-ta-conferir: origem e a chave certa. Não lê o corpo e não chama o banco;
+// responde só resumos curtos (HMAC) de cada cabeçalho candidato a origem, para
+// conferir com uma chamada real, com cabeçalhos forjados, qual deles o cliente
+// consegue mudar (LEIAME). Desligado, o cabeçalho é ignorado e a chamada segue
+// como aviso comum.
 //
 // Saída: {resultado} e, na recusa, {motivo} com um código. Nunca conteúdo.
 // Registro (console): só códigos. Nunca a chave, o corpo, o apelido, a pasta nem o endereço.
 //
 // Variáveis: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY (injetadas pelo Supabase),
-// TA_AVISO_CHAVE e TA_AVISO_SAL (segredos criados pelo dono; ver o LEIAME).
+// TA_AVISO_CHAVE e TA_AVISO_SAL (segredos criados pelo dono; ver o LEIAME) e,
+// só durante uma conferência da origem, TA_AVISO_CONFERIR=sim.
 // Publicar SEMPRE pelo nome: supabase functions deploy ta-aviso
 import {
   apelidoEmbaralhado, candidatosDeOrigem, chaveConfere, enderecoDe, origemEmbaralhada, TAMANHO_MAX, validarAviso,
@@ -76,15 +81,15 @@ Deno.serve(async (req: Request) => {
     return resposta(401, { resultado: 'recusado', motivo: 'chave' })
   }
 
-  if (req.headers.get('x-ta-conferir') === 'origem') {
+  if (req.headers.get('x-ta-conferir') === 'origem' && Deno.env.get('TA_AVISO_CONFERIR') === 'sim') {
     // nada é lido do corpo nem gravado; só 12 dígitos do HMAC de cada candidato
     const c = candidatosDeOrigem(req.headers)
     const curto = async (v: string | null) => v === null ? null : (await origemEmbaralhada(v, sal)).slice(0, 12)
     console.log('ta-aviso: conferencia')
     return resposta(200, {
       resultado: 'conferencia',
-      usado: 'xff_ultimo',
-      origem: await curto(enderecoDe(req.headers.get('x-forwarded-for'))),
+      usado: c.cf_connecting_ip ? 'cf_connecting_ip' : c.xff_primeiro ? 'xff_primeiro' : 'nenhum',
+      origem: await curto(enderecoDe(req.headers)),
       xff_quantos: c.xff_quantos,
       xff_primeiro: await curto(c.xff_primeiro),
       xff_ultimo: await curto(c.xff_ultimo),
@@ -111,7 +116,7 @@ Deno.serve(async (req: Request) => {
 
   let r: Record<string, unknown> | null = null
   try {
-    const origem = await origemEmbaralhada(enderecoDe(req.headers.get('x-forwarded-for')), sal)
+    const origem = await origemEmbaralhada(enderecoDe(req.headers), sal)
     r = await gravar(aviso, origem, await apelidoEmbaralhado(aviso.apelido, sal))
   } catch (_e) {
     r = null

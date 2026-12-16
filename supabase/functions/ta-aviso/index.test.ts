@@ -1,8 +1,9 @@
 // Executa o index.ts da função com Deno.serve, Deno.env e fetch simulados (Node).
 // Rodar: node --test supabase/functions/ta-aviso/
 // Confere: chave (ausente, errada, curta no servidor), lista fechada de campos,
-// tamanho, origem embaralhada, cabeçalhos da chamada ao banco e que nada de
-// conteúdo vaza no console nem na resposta.
+// tamanho, origem embaralhada (cf-connecting-ip ou o primeiro x-forwarded-for;
+// IPv6 pelo /64), modo de conferência só com TA_AVISO_CONFERIR=sim, cabeçalhos
+// da chamada ao banco e que nada de conteúdo vaza no console nem na resposta.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, createHmac } from 'node:crypto'
@@ -49,8 +50,8 @@ test('aviso válido: chama receber_aviso no perfil time_agentes_api só com os 7
   assert.equal(c.headers.Authorization, undefined)
   assert.deepEqual(Object.keys(c.body).sort(), ['p_aviso', 'p_origem', 'p_resumo_apelido'])
   assert.deepEqual(c.body.p_aviso, valido())
-  // origem: o ÚLTIMO valor do x-forwarded-for (o que o gateway acrescenta)
-  assert.equal(c.body.p_origem, createHmac('sha256', SAL).update('10.0.0.1').digest('hex'))
+  // origem: sem cf-connecting-ip, o PRIMEIRO valor do x-forwarded-for (prova real de 16/12/2026)
+  assert.equal(c.body.p_origem, createHmac('sha256', SAL).update('203.0.113.9').digest('hex'))
   // B2: apelido do contador com HMAC (mesmo sal), em minúsculas; nunca SHA-256 puro
   assert.equal(c.body.p_resumo_apelido, createHmac('sha256', SAL).update('apelido:zzapelido').digest('hex'))
   assert.notEqual(c.body.p_resumo_apelido, createHash('sha256').update('zzapelido').digest('hex'))
@@ -69,27 +70,42 @@ test('apelido do contador: mesmo apelido em outra caixa dá o mesmo resumo; outr
   assert.match(String(a), /^[0-9a-f]{64}$/)
 })
 
-test('M1: origem não muda com x-forwarded-for forjado na frente; muda com o último', async () => {
-  await chamar(valido(), { ip: '198.51.100.1, 203.0.113.50' })
+test('M1: origem não muda com valor forjado no FIM do x-forwarded-for (o cliente controla o último); muda com o primeiro', async () => {
+  await chamar(valido(), { ip: '203.0.113.50, 198.51.100.1' })
   const a = chamadasBanco.at(-1)!.body.p_origem
-  await chamar(valido(), { ip: '198.51.100.2, 198.51.100.3, 203.0.113.50' })
+  await chamar(valido(), { ip: '203.0.113.50, 198.51.100.2, 198.51.100.3' })
   const b = chamadasBanco.at(-1)!.body.p_origem
   await chamar(valido(), { ip: '203.0.113.50' })
   const c = chamadasBanco.at(-1)!.body.p_origem
-  await chamar(valido(), { ip: '198.51.100.1, 203.0.113.51' })
+  await chamar(valido(), { ip: '203.0.113.51, 198.51.100.1' })
   const d = chamadasBanco.at(-1)!.body.p_origem
   assert.equal(a, b)
   assert.equal(a, c)
   assert.notEqual(a, d)
 })
 
-test('M1: cf-connecting-ip e x-real-ip forjados não mudam a origem (só o último do x-forwarded-for vale)', async () => {
+test('M1: cf-connecting-ip vale antes do x-forwarded-for; x-real-ip não muda nada', async () => {
   const h = (extra: Record<string, string>) => tratar!(new Request(URL_F, { method: 'POST',
-    headers: { 'x-ta-chave': CHAVE, 'x-forwarded-for': '203.0.113.60', ...extra }, body: JSON.stringify(valido()) }))
-  await h({})
+    headers: { 'x-ta-chave': CHAVE, ...extra }, body: JSON.stringify(valido()) }))
+  await h({ 'cf-connecting-ip': '203.0.113.60', 'x-forwarded-for': '198.51.100.9, 198.51.100.8' })
   const a = chamadasBanco.at(-1)!.body.p_origem
-  await h({ 'cf-connecting-ip': '198.51.100.9', 'x-real-ip': '198.51.100.10' })
+  assert.equal(a, createHmac('sha256', SAL).update('203.0.113.60').digest('hex'))
+  await h({ 'cf-connecting-ip': '203.0.113.60', 'x-forwarded-for': '198.51.100.7', 'x-real-ip': '198.51.100.10' })
   assert.equal(chamadasBanco.at(-1)!.body.p_origem, a)
+  await h({ 'cf-connecting-ip': '203.0.113.61', 'x-forwarded-for': '198.51.100.9, 198.51.100.8' })
+  assert.notEqual(chamadasBanco.at(-1)!.body.p_origem, a)
+})
+
+test('M1: IPv6 conta pelo bloco /64 (trocar o fim do endereço não escapa do limite por origem)', async () => {
+  await chamar(valido(), { ip: '2001:db8:a:b::1' })
+  const a = chamadasBanco.at(-1)!.body.p_origem
+  await chamar(valido(), { ip: '2001:db8:a:b:ffff:1:2:3, 198.51.100.1' })
+  const b = chamadasBanco.at(-1)!.body.p_origem
+  await chamar(valido(), { ip: '2001:db8:a:c::1' })
+  const c = chamadasBanco.at(-1)!.body.p_origem
+  assert.equal(a, createHmac('sha256', SAL).update('2001:db8:a:b::/64').digest('hex'))
+  assert.equal(a, b)
+  assert.notEqual(a, c)
 })
 
 test('tipos: fim com resultado, falha e fim_sessao aceitos com a lista deles; fora da lista, recusa', async () => {
@@ -128,31 +144,59 @@ test('tipos: fim com resultado, falha e fim_sessao aceitos com a lista deles; fo
   assert.equal(chamadasBanco.length, antes)
 })
 
-test('modo de conferência: com a chave, responde resumos curtos dos candidatos, sem ler o corpo nem chamar o banco', async () => {
-  const antes = chamadasBanco.length
-  const conf = (h: Record<string, string>) => tratar!(new Request(URL_F, { method: 'POST',
-    headers: { 'x-ta-chave': CHAVE, 'x-ta-conferir': 'origem', ...h }, body: 'ZZCORPO não é json' }))
-  const r1 = await conf({ 'x-forwarded-for': '198.51.100.1, 203.0.113.70', 'cf-connecting-ip': '198.51.100.20' })
-  assert.equal(r1.status, 200)
-  const j1 = await r1.json()
-  assert.deepEqual(Object.keys(j1).sort(), ['cf_connecting_ip', 'origem', 'resultado', 'usado', 'x_real_ip', 'xff_primeiro',
-    'xff_quantos', 'xff_ultimo'])
-  assert.equal(j1.resultado, 'conferencia')
-  assert.equal(j1.usado, 'xff_ultimo')
-  assert.equal(j1.xff_quantos, 2)
-  assert.equal(j1.x_real_ip, null)
-  assert.equal(j1.origem, j1.xff_ultimo)
-  assert.equal(j1.origem, createHmac('sha256', SAL).update('203.0.113.70').digest('hex').slice(0, 12))
-  for (const k of ['origem', 'xff_primeiro', 'xff_ultimo', 'cf_connecting_ip']) assert.match(j1[k], /^[0-9a-f]{12}$/)
-  const r2 = await (await conf({ 'x-forwarded-for': '198.51.100.2, 203.0.113.70', 'cf-connecting-ip': '198.51.100.21' })).json()
-  assert.notEqual(r2.xff_primeiro, j1.xff_primeiro)
-  assert.notEqual(r2.cf_connecting_ip, j1.cf_connecting_ip)
-  assert.equal(r2.origem, j1.origem)
-  assert.doesNotMatch(JSON.stringify([j1, r2]), /198\.51|203\.0/)
-  // sem a chave: 401 como sempre
-  const r3 = await tratar!(new Request(URL_F, { method: 'POST', headers: { 'x-ta-conferir': 'origem' }, body: '{}' }))
-  assert.equal(r3.status, 401)
-  assert.equal(chamadasBanco.length, antes)
+test('modo de conferência: com TA_AVISO_CONFERIR=sim e a chave, responde resumos curtos dos candidatos, sem ler o corpo nem chamar o banco', async () => {
+  env.TA_AVISO_CONFERIR = 'sim'
+  try {
+    const antes = chamadasBanco.length
+    const conf = (h: Record<string, string>) => tratar!(new Request(URL_F, { method: 'POST',
+      headers: { 'x-ta-chave': CHAVE, 'x-ta-conferir': 'origem', ...h }, body: 'ZZCORPO não é json' }))
+    const r1 = await conf({ 'x-forwarded-for': '203.0.113.70, 198.51.100.1', 'cf-connecting-ip': '203.0.113.71' })
+    assert.equal(r1.status, 200)
+    const j1 = await r1.json()
+    assert.deepEqual(Object.keys(j1).sort(), ['cf_connecting_ip', 'origem', 'resultado', 'usado', 'x_real_ip', 'xff_primeiro',
+      'xff_quantos', 'xff_ultimo'])
+    assert.equal(j1.resultado, 'conferencia')
+    assert.equal(j1.usado, 'cf_connecting_ip')
+    assert.equal(j1.xff_quantos, 2)
+    assert.equal(j1.x_real_ip, null)
+    assert.equal(j1.origem, j1.cf_connecting_ip)
+    assert.equal(j1.origem, createHmac('sha256', SAL).update('203.0.113.71').digest('hex').slice(0, 12))
+    for (const k of ['origem', 'xff_primeiro', 'xff_ultimo', 'cf_connecting_ip']) assert.match(j1[k], /^[0-9a-f]{12}$/)
+    // o último muda com o forjado; a origem não
+    const r2 = await (await conf({ 'x-forwarded-for': '203.0.113.70, 198.51.100.2', 'cf-connecting-ip': '203.0.113.71' })).json()
+    assert.notEqual(r2.xff_ultimo, j1.xff_ultimo)
+    assert.equal(r2.xff_primeiro, j1.xff_primeiro)
+    assert.equal(r2.origem, j1.origem)
+    // sem cf-connecting-ip: usa o primeiro
+    const r3 = await (await conf({ 'x-forwarded-for': '203.0.113.70, 198.51.100.2' })).json()
+    assert.equal(r3.usado, 'xff_primeiro')
+    assert.equal(r3.origem, j1.xff_primeiro)
+    assert.equal(r3.cf_connecting_ip, null)
+    assert.doesNotMatch(JSON.stringify([j1, r2, r3]), /198\.51|203\.0/)
+    // sem a chave: 401 como sempre
+    const r4 = await tratar!(new Request(URL_F, { method: 'POST', headers: { 'x-ta-conferir': 'origem' }, body: '{}' }))
+    assert.equal(r4.status, 401)
+    assert.equal(chamadasBanco.length, antes)
+  } finally {
+    delete env.TA_AVISO_CONFERIR
+  }
+})
+
+test('modo de conferência DESLIGADO por padrão: sem TA_AVISO_CONFERIR=sim o cabeçalho é ignorado e a chamada vira aviso comum', async () => {
+  for (const v of [undefined, '', 'SIM', 'true', '1', 'sim ']) {
+    if (v === undefined) delete env.TA_AVISO_CONFERIR
+    else env.TA_AVISO_CONFERIR = v
+    const conf = (body: string) => tratar!(new Request(URL_F, { method: 'POST',
+      headers: { 'x-ta-chave': CHAVE, 'x-ta-conferir': 'origem', 'x-forwarded-for': '203.0.113.80' }, body }))
+    const r = await conf('ZZCORPO não é json')
+    assert.equal(r.status, 400, String(v))
+    assert.deepEqual(await r.json(), { resultado: 'recusado', motivo: 'formato' })
+    const antes = chamadasBanco.length
+    const ok = await conf(JSON.stringify(valido()))
+    assert.deepEqual(await ok.json(), { resultado: 'aceito' })
+    assert.equal(chamadasBanco.length, antes + 1)
+  }
+  delete env.TA_AVISO_CONFERIR
 })
 
 test('origem: mesmo endereço dá o mesmo valor; outro endereço, outro valor; sem cabeçalho, valor fixo', async () => {
