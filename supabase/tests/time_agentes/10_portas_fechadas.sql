@@ -41,11 +41,13 @@ insert into _chk(teste, obtido, esperado) values
      from pg_proc p, aclexplode(p.proacl) a
     where p.pronamespace = 'time_agentes_api'::regnamespace
       and a.grantee in ('anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)),
-  'adm_acessos:authenticated,adm_membro_ativar:authenticated,adm_membro_desativar:authenticated,'
+  'adm_acessos:authenticated,adm_atividade_apagar_apelido:authenticated,adm_membro_ativar:authenticated,adm_membro_desativar:authenticated,'
   || 'adm_membro_incluir:authenticated,adm_membro_projeto:authenticated,adm_membro_resetar_autenticador:authenticated,'
   || 'adm_membros:authenticated,'
-  || 'adm_projeto_salvar:authenticated,adm_projetos:authenticated,adm_vitrine:authenticated,backlog:authenticated,historico_item:authenticated,'
-  || 'meus_projetos:authenticated,receber_backlog:service_role,sincronizacoes:authenticated,'
+  || 'adm_projeto_salvar:authenticated,adm_projetos:authenticated,adm_vitrine:authenticated,adm_vitrine_atividade:authenticated,'
+  || 'atividade_execucoes:authenticated,atividade_mensal:authenticated,atividade_resumo:authenticated,'
+  || 'backlog:authenticated,historico_item:authenticated,'
+  || 'meus_projetos:authenticated,receber_aviso:service_role,receber_backlog:service_role,sincronizacoes:authenticated,'
   || 'vitrine:anon,vitrine:authenticated'),
  ('toda função dos dois schemas com search_path fixo e vazio',
   (select count(*)::text from pg_proc p
@@ -78,12 +80,15 @@ drop function time_agentes_api.funcao_nova_de_teste();
 grant execute on function time_agentes_api.vitrine() to anon, authenticated;
 grant execute on function time_agentes_api.meus_projetos(), time_agentes_api.backlog(text, boolean),
   time_agentes_api.historico_item(text, text), time_agentes_api.sincronizacoes(text), time_agentes_api.adm_projetos(),
-  time_agentes_api.adm_projeto_salvar(text, text, text, bigint, bigint, text, text, boolean),
+  time_agentes_api.adm_projeto_salvar(text, text, text, bigint, bigint, text, text, boolean, text[]),
   time_agentes_api.adm_vitrine(text, boolean), time_agentes_api.adm_membro_incluir(text, boolean, boolean),
   time_agentes_api.adm_membro_ativar(uuid), time_agentes_api.adm_membro_desativar(uuid),
   time_agentes_api.adm_membro_resetar_autenticador(uuid), time_agentes_api.adm_membro_projeto(uuid, text, boolean, boolean), time_agentes_api.adm_membros(),
-  time_agentes_api.adm_acessos(int) to authenticated;
+  time_agentes_api.adm_acessos(int), time_agentes_api.atividade_resumo(int, boolean),
+  time_agentes_api.atividade_execucoes(int, text, text, text[], text, text, int), time_agentes_api.atividade_mensal(),
+  time_agentes_api.adm_atividade_apagar_apelido(text), time_agentes_api.adm_vitrine_atividade(boolean) to authenticated;
 grant execute on function time_agentes_api.receber_backlog(jsonb, jsonb) to service_role;
+grant execute on function time_agentes_api.receber_aviso(jsonb, text, text) to service_role;
 
 -- lista das tabelas e das chamadas, para os papéis
 create temp table _tabelas as
@@ -104,7 +109,13 @@ insert into _chamadas values
  ('adm_membro_resetar_autenticador', 'select time_agentes_api.adm_membro_resetar_autenticador(''a0000000-0000-0000-0000-000000000004'')::text'),
  ('adm_membro_projeto', 'select time_agentes_api.adm_membro_projeto(''a0000000-0000-0000-0000-000000000006'', ''proj-a'', true)::text'),
  ('adm_membros', 'select time_agentes_api.adm_membros()::text'),
- ('adm_acessos', 'select time_agentes_api.adm_acessos()::text');
+ ('adm_acessos', 'select time_agentes_api.adm_acessos()::text'),
+ ('atividade_resumo', 'select time_agentes_api.atividade_resumo()::text'),
+ ('atividade_execucoes', 'select time_agentes_api.atividade_execucoes()::text'),
+ ('atividade_mensal', 'select time_agentes_api.atividade_mensal()::text'),
+ ('adm_atividade_apagar_apelido', 'select time_agentes_api.adm_atividade_apagar_apelido(''alguem'')::text'),
+ ('adm_projeto_salvar_pastas', 'select time_agentes_api.adm_projeto_salvar(''proj-a'', ''A'', null, 1001, 2001, ''main'', p_pastas => array[''pasta-x''])::text'),
+ ('adm_vitrine_atividade', 'select time_agentes_api.adm_vitrine_atividade(true)::text');
 -- funções internas (schema fechado) que ninguém de fora pode chamar
 create temp table _internas(nome text, sql text);
 insert into _internas values
@@ -116,7 +127,17 @@ insert into _internas values
  ('_alerta_autenticador', 'select time_agentes._alerta_autenticador()::text'),
  ('_porta', 'select time_agentes._porta(''x'', ''{}'', null, false, false, null)::text'),
  ('_entrou_ha_pouco', 'select time_agentes._entrou_ha_pouco(''a0000000-0000-0000-0000-000000000003'')::text'),
- ('_numeros', 'select time_agentes._numeros(''proj-a'', true)::text');
+ ('_numeros', 'select time_agentes._numeros(''proj-a'', true)::text'),
+ ('_porta_atividade', 'select time_agentes._porta_atividade(''x'', ''{}'', null)::text'),
+ ('_guardar_atividade', 'select time_agentes._guardar_atividade()::text'),
+ ('_guarda_do_dia', 'select time_agentes._guarda_do_dia()::text'),
+ ('_expirar_rodando', 'select time_agentes._expirar_rodando()::text'),
+ ('_vitrine_atividade', 'select time_agentes._vitrine_atividade()::text'),
+ ('_alertas_atividade', 'select time_agentes._alertas_atividade()::text'),
+ ('_projeto_nome', 'select time_agentes._projeto_nome(''proj-a'')::text'),
+ ('_envio', 'select time_agentes._envio()::text'),
+ ('_projetos_90_dias', 'select time_agentes._projetos_90_dias()::text'),
+ ('_dia_sp', 'select time_agentes._dia_sp()::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------
@@ -135,6 +156,8 @@ insert into _chk(teste, obtido, esperado) values
   (select string_agg(nome, ',') from _internas where pg_temp.um(sql) <> 'erro'), null),
  ('anon: não grava cópia de backlog',
   pg_temp.um($q$select time_agentes_api.receber_backlog(pg_temp.claims(), '{}')::text$q$), 'erro'),
+ ('anon: não grava aviso de atividade',
+  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64), repeat('a', 64))::text$q$), 'erro'),
  ('anon: vitrine responde, e sem projeto com vitrine ligada vem vazia',
   pg_temp.um($q$select jsonb_array_length(time_agentes_api.vitrine()->'projetos')::text$q$), '0');
 
@@ -143,7 +166,7 @@ select pg_temp.servico();
 insert into _chk(teste, obtido, esperado) values
  ('service_role: nenhuma tabela legível pela API',
   (select string_agg(relname, ',') from _tabelas where pg_temp.n('select 1 from time_agentes.' || relname) <> 'erro'), null),
- ('service_role: nenhuma função de gestão (só receber_backlog)',
+ ('service_role: nenhuma função de gestão (só receber_backlog e receber_aviso)',
   (select string_agg(nome, ',') from _chamadas where pg_temp.um(sql) <> 'erro'), null),
  ('service_role: funções internas fechadas',
   (select string_agg(nome, ',') from _internas where pg_temp.um(sql) <> 'erro'), null);
@@ -158,7 +181,9 @@ insert into _chk(teste, obtido, esperado) values
  ('login comum: funções internas fechadas',
   (select string_agg(nome, ',') from _internas where pg_temp.um(sql) <> 'erro'), null),
  ('login comum: não grava cópia de backlog',
-  pg_temp.um($q$select time_agentes_api.receber_backlog(pg_temp.claims(), '{}')::text$q$), 'erro');
+  pg_temp.um($q$select time_agentes_api.receber_backlog(pg_temp.claims(), '{}')::text$q$), 'erro'),
+ ('login comum: não grava aviso de atividade',
+  pg_temp.um($q$select time_agentes_api.receber_aviso('{}', repeat('a', 64), repeat('a', 64))::text$q$), 'erro');
 
 -- ---------- admin do Lab Dame: com segundo fator e aal2, mas fora de membros ----------
 select set_config('request.jwt.claims', '{"email":"labdame@teste.invalid"}', true);
