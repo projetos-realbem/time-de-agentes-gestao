@@ -4,7 +4,8 @@
 // autenticador" na lista de membros, aviso de cópia parada a partir de 30 dias;
 // na fase 2: Fluxo atualizado a cada 30 s, agentes em cartões na ordem do fluxo,
 // sem exportação de atividade, estimativa de horas de squad humana por fator do
-// papel, filtro de apelido digitado e exato).
+// papel, filtro de apelido digitado e exato; apelido só com o filtro aplicado;
+// atualização automática pausada depois de 15 minutos sem interação).
 //
 // Regras de segurança desta página (seção 7):
 // - sessão só na memória da aba: nada em localStorage, sessionStorage,
@@ -52,7 +53,7 @@
     admProjetos: null, membros: null, acessos: null, acessosDias: 30, acessosFiltro: 'todos',
     membrosFiltro: new Set(['agu', 'ativo', 'susp', 'desat']),
     // fase 2: atividade dos agentes (período, filtros e apelido só aqui, nunca no endereço)
-    emVG: false, ativ: null, reg: null, fluxoUI: null
+    emVG: false, ativ: null, reg: null, regProjetos: null, fluxoUI: null
   };
 
   // ---------------------------------------------------------------------
@@ -877,7 +878,7 @@
       S.meus = d; S.admin = !!d.admin_painel;
     }
     S.meusFresco = false;
-    if (!veAtividade()) { S.ativ = null; S.reg = null; }
+    if (!veAtividade()) { S.ativ = null; S.reg = null; S.regProjetos = null; }
     const vs = VISOES();
     if (vista && vs.indexOf(vista) < 0) return ir('#/');
     if (!vista) {
@@ -941,8 +942,9 @@
   // ---------------------------------------------------------------------
   // Atividade dos agentes (fase 2, adendo v3): abas Fluxo e Registro.
   // Regras (1.1): nenhuma visão por pessoa (nenhum total, taxa, ordem ou gráfico
-  // por apelido); o apelido só aparece na lista do Registro e no campo de filtro;
-  // com o filtro de apelido, nenhuma contagem; aviso de autoria (C6) fixo nas
+  // por apelido); o apelido só aparece no campo de filtro e, com o filtro aplicado,
+  // na coluna "Apelido" do Registro (sem o filtro o servidor não manda e a página
+  // não mostra, nem se vier); com o filtro de apelido, nenhuma contagem; aviso de autoria (C6) fixo nas
   // duas abas; período, filtros e apelido só na memória desta aba.
   // ---------------------------------------------------------------------
   // Catálogo na ordem do fluxo de trabalho. Código = o que o banco manda (LEIAME, fase 2).
@@ -967,6 +969,8 @@
   const PERIODOS = [[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias']];
   const LIMITE_DIAS_SEM_AVISO = 3;
   const ATUALIZACAO_MS = 30000;
+  // B3 do gate da fase 2: sem interação na página por 15 min, a atualização automática pausa
+  const INATIVIDADE_MS = 15 * 60000;
   const MIN_TERMINADAS_PCT = 10;
   const AVISO_AUTORIA = 'Estes registros vêm das máquinas sem prova de autoria; não servem para atribuir um fato a uma pessoa.';
   const TEXTO_ESTIMATIVA = 'Estimativa, não medição: duração das execuções concluídas × fator do papel, calibrado pela mediana das estimativas manuais do painel antigo. Serve para dimensionar o uso da ferramenta, não para avaliar pessoas.';
@@ -1013,7 +1017,7 @@
     return h('div', { class: 'vazio esq' },
       h('h2', null, 'Ainda não chegou nenhuma execução'),
       h('p', null, 'As execuções aparecem aqui quando alguém usa um agente do plugin time-de-produto com o envio de atividade ligado.'),
-      h('p', null, 'Para ligar o envio numa máquina, siga a seção "Painel de atividade" no README do plugin time-de-produto. Quem configura recebe os dados de envio de um administrador do painel, por canal privado: esta página não mostra nada disso.'),
+      h('p', null, 'Para ligar o envio numa máquina, siga a seção "Painel de atividade" no README do plugin time-de-produto: ligue o envio na configuração do plugin, cole a chave de envio recebida de um administrador do painel, por canal privado, e escolha um apelido. Esta página não mostra a chave.'),
       S.admin ? h('p', null, 'Confira também se as pastas dos projetos estão cadastradas em Administração › Projetos.') : null);
   }
 
@@ -1035,7 +1039,7 @@
         h('p', null, 'Não foi possível carregar a atividade dos agentes. Tente de novo; se continuar, avise um administrador do painel.'),
         botao('Tentar de novo', '', rotear)));
     }
-    S.ativ = null; S.reg = null;
+    S.ativ = null; S.reg = null; S.regProjetos = null;
     pagina('projetos', 'Visão geral', cab,
       vazio('Você não tem mais acesso à atividade dos agentes. Se precisar, fale com um administrador do painel.', h('a', { href: '#/' }, 'Ver a visão geral')));
   }
@@ -1043,17 +1047,66 @@
   // ---------- atualização automática do Fluxo (decisão 1 de 15/12/2026) ----------
   let autoTimer = null;
   function pararAuto() { if (autoTimer) clearTimeout(autoTimer); autoTimer = null; }
+  function fluxoAtivo() { const F = S.fluxoUI; return F && F.tok === S.navTok ? F : null; }
   function agendarAuto(espera) {
     pararAuto();
-    const F = S.fluxoUI;
-    if (!F || F.tok !== S.navTok || !S.logado || document.hidden) return;
-    autoTimer = setTimeout(() => { autoTimer = null; carregarFluxo('auto'); }, espera === undefined ? ATUALIZACAO_MS : Math.max(0, espera));
+    const F = fluxoAtivo();
+    if (!F || !S.logado || document.hidden || F.pausado) return;
+    autoTimer = setTimeout(() => {
+      autoTimer = null;
+      // B3: tela esquecida aberta não continua mostrando o "Agora" sozinha
+      if (Date.now() - ultimaInteracao >= INATIVIDADE_MS) return pausarPorInatividade();
+      carregarFluxo('auto');
+    }, espera === undefined ? ATUALIZACAO_MS : Math.max(0, espera));
   }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { pararAuto(); return; }
-    const F = S.fluxoUI;
-    if (F && F.tok === S.navTok && S.ativ && S.ativ.em) agendarAuto(ATUALIZACAO_MS - (Date.now() - S.ativ.em.getTime()));
+    const F = fluxoAtivo();
+    if (F && !F.pausado && S.ativ && S.ativ.em) agendarAuto(ATUALIZACAO_MS - (Date.now() - S.ativ.em.getTime()));
   });
+
+  // ---------- inatividade (B3 do gate da fase 2) ----------
+  // Interação = tecla, clique ou toque, rolagem (roda do mouse, toque ou teclado), foco.
+  // O evento "scroll" não entra: a própria página o dispara ao redesenhar (a faixa de pausa
+  // empurra o conteúdo), e isso não é uso. O foco que o redesenho devolve ao cartão também não.
+  let ultimaInteracao = Date.now();
+  let focoProgramatico = false;
+  function interagiu(ev) {
+    if (ev.type === 'focusin' && focoProgramatico) return;
+    ultimaInteracao = Date.now();
+    const F = fluxoAtivo();
+    // o próprio botão "Retomar" (e a faixa dele) retoma pelo clique, não aqui
+    if (F && F.pausado && !(ev.target && ev.target.nodeType === 1 && F.pausa.contains(ev.target))) retomarAuto(false);
+  }
+  ['keydown', 'pointerdown', 'touchstart', 'touchmove', 'wheel', 'focusin'].forEach(t =>
+    document.addEventListener(t, interagiu, { capture: true, passive: true }));
+  window.addEventListener('focus', interagiu);
+
+  function pausarPorInatividade() {
+    const F = fluxoAtivo();
+    if (!F) return;
+    pararAuto();
+    F.pausado = true;
+    const retomar = botao('Retomar', '', () => retomarAuto(true), { 'data-foco': 'retomar' });
+    F.pausa.replaceChildren(h('div', { class: 'faixa pausa' }, h('span', { class: 'ic', 'aria-hidden': 'true' }, '⏸'),
+      h('div', null, h('p', null, h('strong', null, 'Atualização automática pausada por inatividade.'), ' ',
+        'Os números são das ' + (S.ativ && S.ativ.em ? hms(S.ativ.em) : '') + '. "Retomar" atualiza agora e volta a atualizar a cada 30 segundos.'),
+        h('div', { class: 'acao' }, retomar))));
+  }
+  // pelo botão: atualiza na hora e anuncia; por outra interação: some a faixa e atualiza em
+  // seguida, em silêncio (com folga para o clique em "Atualizar" que começou essa interação)
+  function retomarAuto(peloBotao) {
+    const F = fluxoAtivo();
+    if (!F || !F.pausado) return;
+    ultimaInteracao = Date.now();
+    F.pausado = false;
+    const tinhaFoco = F.pausa.contains(document.activeElement);
+    F.pausa.replaceChildren();
+    if (peloBotao) {
+      // o botão "Atualizar" fica desabilitado durante a carga; o foco vai para ele depois
+      carregarFluxo('manual').then(() => { if (tinhaFoco && fluxoAtivo() === F && F.btnAtu.isConnected) F.btnAtu.focus(); });
+    } else agendarAuto(1000);
+  }
 
   // ---------- aba Fluxo ----------
   function montarFluxo(alvo) {
@@ -1065,14 +1118,17 @@
     // anúncio só quando a própria pessoa pede (Atualizar, período); a atualização automática é silenciosa
     const anuncio = h('p', { class: 'sr', role: 'status' });
     const conteudo = h('div', { class: 'fluxo-conteudo' });
+    // pausa por inatividade: região viva própria, anunciada uma vez quando a faixa aparece
+    const pausa = h('div', { role: 'status' });
     const mensal = secaoMensal();
     const como = comoLer();
     per.addEventListener('change', () => { a.dias = Number(per.value); carregarFluxo('periodo'); });
     anexar(alvo, [
       h('div', { class: 'controle' },
         h('div', { class: 'campo' }, h('label', { for: 'f-fluxo-periodo' }, 'Período'), per), btnAtu, quando),
-      anuncio, avisoAutoria(), conteudo, mensal, como]);
-    S.fluxoUI = { tok: S.navTok, seq: 0, per, btnAtu, quando, anuncio, conteudo, mensal, como };
+      anuncio, pausa, avisoAutoria(), conteudo, mensal, como]);
+    ultimaInteracao = Date.now();
+    S.fluxoUI = { tok: S.navTok, seq: 0, per, btnAtu, quando, anuncio, pausa, pausado: false, conteudo, mensal, como };
     carregarFluxo('inicio');
   }
 
@@ -1083,6 +1139,8 @@
     if (!F || F.tok !== S.navTok) return;
     pararAuto();
     const a = A(), auto = modo === 'auto';
+    // quem pede (Atualizar, período, Tentar de novo) tira a pausa por inatividade
+    if (!auto && F.pausado) { F.pausado = false; F.pausa.replaceChildren(); }
     const seq = ++F.seq, dias = a.dias;
     if (modo === 'inicio' || modo === 'periodo' || !a.resumo) {
       a.resumo = null; a.em = null;
@@ -1131,7 +1189,8 @@
     anexar(el, filhos);
     if (chave) {
       const novo = el.querySelector('[data-foco="' + CSS.escape(chave) + '"]');
-      if (novo) novo.focus({ preventScroll: true });
+      // o foco devolvido pelo redesenho não conta como interação (inatividade)
+      if (novo) { focoProgramatico = true; try { novo.focus({ preventScroll: true }); } finally { focoProgramatico = false; } }
     }
   }
 
@@ -1179,6 +1238,14 @@
     if (g) {
       out.push(faixaFixa('⚠', [h('strong', null, 'O limite geral de envio foi atingido.'), ' ',
         'Entre ' + fDMH(g.primeira_em) + ' e ' + fDMH(g.ultima_em) + ', todos os avisos acima do limite foram recusados. Os números desse intervalo estão abaixo do real. Se o volume não era esperado, pode ser uso indevido da chave de envio: avise um administrador do painel.'
+        + (S.admin ? ' Avalie trocar a chave de envio.' : '')], 'atencao'));
+    }
+    // teto de execuções novas por dia (contrato final da fase 2): texto próprio, sem apelido nem origem
+    const dia = lim.find(x => x.tipo === 'diario');
+    if (dia) {
+      const v = num(dia.vezes);
+      out.push(faixaFixa('⚠', [h('strong', null, 'O teto diário de execuções novas foi atingido.'), ' ',
+        'Aconteceu ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(dia.ultima_em) + '. Nesses dias, as execuções que começaram depois do teto não foram registradas e os números estão abaixo do real. Se o volume não era esperado, pode ser uso indevido da chave de envio: avise um administrador do painel.'
         + (S.admin ? ' Avalie trocar a chave de envio.' : '')], 'atencao'));
     }
     const porTipo = lim.filter(x => x.tipo === 'apelido' || x.tipo === 'origem');
@@ -1403,7 +1470,7 @@
         h('li', null, 'Execução sem aviso de fim por mais de 3 horas passa a "Sem sinal": a máquina pode ter dormido, a sessão pode ter caído ou o aviso de fim não chegou. Ela não entra no tempo.'),
         h('li', null, 'Interrompida quer dizer que a execução foi parada antes do fim, muitas vezes pela própria pessoa.'),
         h('li', null, 'As horas de uma squad humana são uma estimativa por papel, não uma medição: veja "Como calculamos".'),
-        h('li', null, 'Esta aba se atualiza sozinha a cada 30 segundos enquanto está aberta e visível.'),
+        h('li', null, 'Esta aba se atualiza sozinha a cada 30 segundos enquanto está aberta e visível. Depois de 15 minutos sem nenhum uso da página, a atualização pausa até você voltar a usá-la.'),
         h('li', null, 'O detalhe de cada execução fica guardado por 90 dias. Depois, só os totais por mês e por agente.')));
   }
 
@@ -1423,11 +1490,13 @@
     if (f.apelido) n++;
     return n;
   }
-  // projetos do filtro: os que o gestor já conhece (os seus e os do último Fluxo), sem chamada própria
+  // projetos do filtro, sem chamada própria: os do gestor, os que vieram com as execuções
+  // (projetos_90_dias da primeira página, para quem abre #/registro direto) e os do último Fluxo
   function projetosDoFiltro() {
     const vistos = new Map();
-    const add = (id, nome) => { if (typeof id === 'string' && id && !vistos.has(id)) vistos.set(id, nome || id); };
+    const add = (id, nome) => { if (typeof id === 'string' && id && !vistos.has(id)) vistos.set(id, typeof nome === 'string' && nome ? nome : id); };
     ((S.meus && S.meus.projetos) || []).forEach(p => add(p.id, p.nome));
+    (S.regProjetos || []).forEach(p => add(p.projeto, p.projeto_nome));
     const r = S.ativ && S.ativ.resumo;
     if (r && Array.isArray(r.projetos_90_dias)) r.projetos_90_dias.forEach(p => p && add(p.projeto, p.projeto_nome));
     if (S.reg && S.reg.projeto) add(S.reg.projeto, S.reg.projeto);
@@ -1446,11 +1515,20 @@
 
   function montarRegistro(alvo) {
     const f = R();
-    const RU = { tok: S.navTok, seq: 0, linhas: [], proximo: null, temMais: false, total: null, em: null };
+    const RU = { tok: S.navTok, seq: 0, linhas: [], proximo: null, temMais: false, total: null, em: null, comApelido: false };
     const sel = (id, opcoes, valor) => { const s = h('select', { id }, opcoes.map(([v, t]) => h('option', { value: String(v) }, t))); s.value = String(valor); return s; };
     const per = sel('f-reg-periodo', PERIODOS, f.dias);
     const ag = sel('f-reg-agente', [['', 'Todos os agentes']].concat(agentesDoFiltro()), f.agente);
     const pj = sel('f-reg-projeto', [['', 'Todos os projetos']].concat(projetosDoFiltro()), f.projeto);
+    // refaz as opções quando a resposta traz projetos novos, sem mudar a escolha nem o foco
+    const refazerProjetos = () => {
+      const ops = [['', 'Todos os projetos']].concat(projetosDoFiltro());
+      const atuais = [...pj.options].map(o => o.value + '\u0000' + o.textContent).join('\u0001');
+      if (ops.map(([v, t]) => v + '\u0000' + t).join('\u0001') === atuais) return;
+      const valor = pj.value;
+      pj.replaceChildren(...ops.map(([v, t]) => h('option', { value: String(v) }, t)));
+      pj.value = valor;
+    };
     per.addEventListener('change', () => { f.dias = Number(per.value); carregar(); });
     ag.addEventListener('change', () => { f.agente = ag.value; carregar(); });
     pj.addEventListener('change', () => { f.projeto = pj.value; carregar(); });
@@ -1522,6 +1600,7 @@
       if (typeof RU.total === 'number') return 'Mostrando ' + fmtN(RU.linhas.length) + ' de ' + fmtN(RU.total) + (RU.total === 1 ? ' execução' : ' execuções');
       return 'Mostrando ' + fmtN(RU.linhas.length) + (RU.linhas.length === 1 ? ' execução' : ' execuções');
     }
+    // a coluna Apelido só existe com o filtro de apelido aplicado na consulta que trouxe as linhas
     function linha(x) {
       const fimMesmoDia = x.fim && x.inicio && fData(x.fim) === fData(x.inicio);
       let dur;
@@ -1535,7 +1614,7 @@
         h('td', { 'data-r': 'Início' }, x.inicio ? fDMH(x.inicio) : vazioTraco()),
         h('td', { 'data-r': 'Agente' }, nomeAgente(x.agente)),
         h('td', { 'data-r': 'Projeto' }, celProjeto(x, false)),
-        h('td', { 'data-r': 'Apelido' }, typeof x.apelido === 'string' && x.apelido ? x.apelido : h('span', { class: 'muted' }, 'sem apelido')),
+        RU.comApelido ? h('td', { 'data-r': 'Apelido' }, typeof x.apelido === 'string' && x.apelido ? x.apelido : h('span', { class: 'muted' }, 'sem apelido')) : null,
         h('td', { 'data-r': 'Situação' }, seloExec(x.situacao)),
         h('td', { 'data-r': 'Duração' }, dur),
         h('td', { 'data-r': 'Fim' }, fim));
@@ -1565,7 +1644,7 @@
         corpo = h('tbody');
         lista.replaceChildren(h('div', { class: 'tabela' }, h('table', { class: 'resp reg' },
           h('caption', { class: 'sr' }, 'Execuções, da mais recente para a mais antiga'),
-          h('thead', null, h('tr', null, ['Início', 'Agente', 'Projeto', 'Apelido', 'Situação', 'Duração', 'Fim'].map(t => h('th', { scope: 'col' }, t)))),
+          h('thead', null, h('tr', null, ['Início', 'Agente', 'Projeto'].concat(RU.comApelido ? ['Apelido'] : [], ['Situação', 'Duração', 'Fim']).map(t => h('th', { scope: 'col' }, t)))),
           corpo)));
         RU.linhas.forEach(x => corpo.append(linha(x)));
       } else RU.linhas.slice(novasDesde).forEach(x => corpo.append(linha(x)));
@@ -1614,7 +1693,14 @@
         lista.replaceChildren(erroCarga('as execuções', null, () => carregar())); return;
       }
       RU.em = new Date();
-      const novas = r.execucoes.filter(x => x && typeof x === 'object');
+      if (!mais) RU.comApelido = !!args.p_apelido;
+      if (Array.isArray(r.projetos_90_dias)) {
+        S.regProjetos = r.projetos_90_dias.filter(p => p && typeof p === 'object' && typeof p.projeto === 'string')
+          .map(p => ({ projeto: p.projeto, projeto_nome: typeof p.projeto_nome === 'string' ? p.projeto_nome : null }));
+        refazerProjetos();
+      }
+      // sem o filtro de apelido, nenhuma linha guarda o apelido, nem que o servidor mande (segunda trava)
+      const novas = r.execucoes.filter(x => x && typeof x === 'object').map(x => (RU.comApelido ? x : Object.assign({}, x, { apelido: undefined })));
       const antes = mais ? RU.linhas.length : undefined;
       RU.linhas = mais ? RU.linhas.concat(novas) : novas;
       RU.temMais = r.tem_mais === true && typeof r.proximo === 'string' && r.proximo !== '';
@@ -2156,10 +2242,12 @@
     if (tok !== S.navTok) return;
     if (negado(r)) return tratarNegado('admin');
     S.admProjetos = (r && r.projetos) || [];
+    // estado da atividade na vitrine: do próprio adm_projetos; sem o campo (contrato antigo), da vitrine()
+    const vitAtiv = r && typeof r.vitrine_atividade === 'boolean' ? r.vitrine_atividade : null;
     const copiaDe = id => { const m = ((S.meus && S.meus.projetos) || []).find(p => p.id === id); return m ? m.copia : null; };
     const cadastrar = botao('Cadastrar projeto', 'p', () => formProjeto(null, () => admProjetos(alvo)));
     if (!S.admProjetos.length) {
-      alvo.replaceChildren(cadastrar, vazio('Nenhum projeto cadastrado. Clique em Cadastrar projeto para ligar o primeiro repositório.'), secaoVitrineAtividade());
+      alvo.replaceChildren(cadastrar, vazio('Nenhum projeto cadastrado. Clique em Cadastrar projeto para ligar o primeiro repositório.'), secaoVitrineAtividade(vitAtiv));
       return;
     }
     const linhaPastas = p => {
@@ -2171,12 +2259,13 @@
       h('div', null, h('div', null, h('strong', null, p.nome), p.ativo ? null : [' ', h('span', { class: 'selo m-desat' }, 'Inativo')]),
         h('div', { class: 'mono small muted' }, p.id), h('div', { class: 'small' }, linhaCopia(copiaDe(p.id))), linhaPastas(p)),
       chaveVitrine(p),
-      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome })))), secaoVitrineAtividade()]));
+      botao('Alterar', 'discreto', () => formProjeto(p, () => admProjetos(alvo)), { 'aria-label': 'Alterar o projeto ' + p.nome })))), secaoVitrineAtividade(vitAtiv)]));
   }
 
   // Atividade dos agentes na vitrine pública (fase 2): liga e desliga para todos os projetos.
-  // O estado atual vem da própria vitrine() (a chave "atividade" só aparece quando ligada).
-  function secaoVitrineAtividade() {
+  // O estado atual vem de adm_projetos().vitrine_atividade; se o campo não vier (contrato
+  // antigo), da própria vitrine() (a chave "atividade" só aparece quando ligada).
+  function secaoVitrineAtividade(inicial) {
     const area = h('div');
     const sec = h('section', { 'aria-labelledby': 'vit-ativ-t', class: 'vitrine-ativ' },
       h('h2', { id: 'vit-ativ-t', class: 'titulo-secao' }, 'Atividade dos agentes na vitrine pública'),
@@ -2226,7 +2315,7 @@
       });
       area.replaceChildren(sw);
     }
-    ler();
+    if (typeof inicial === 'boolean') desenhar(inicial); else ler();
     return sec;
   }
 
@@ -2429,7 +2518,7 @@
     const notaG = h('p', { class: 'small muted', id: idG + '-n', hidden: !marcado }, 'Administrador do painel já vê a atividade dos agentes.');
     const confG = h('input', { type: 'checkbox', id: idG + '-c' });
     const blocoConfG = h('div', { class: 'faixa atencao', hidden: true },
-      h('div', null, h('p', null, 'O gestor vê apelidos ligados a horários de uso. Use só para quem cuida da ferramenta; é proibido usar para avaliar pessoas. Confirma?'),
+      h('div', null, h('p', null, 'O gestor pode procurar as execuções de um apelido, com os horários de uso. Use só para quem cuida da ferramenta; é proibido usar para avaliar pessoas. Confirma?'),
         h('label', { class: 'marcar', for: idG + '-c' }, confG, 'Confirmo')));
     const ligandoGestor = () => !cb.checked && gestorProprio && !gestor;
     const atualizarGestor = () => {
@@ -2445,7 +2534,7 @@
       travada ? h('p', { class: 'small muted', id: id + '-t' }, 'Você não pode tirar o seu próprio papel de administrador. Peça a outro administrador do painel.') : null,
       blocoConf,
       h('label', { class: 'marcar', for: idG }, cbG, h('span', null, h('strong', null, 'Gestor da ferramenta'), h('br'),
-        h('span', { class: 'small muted', id: idG + '-a' }, 'Vê a atividade dos agentes (abas Fluxo e Registro): execuções por agente e por projeto, com o apelido de quem rodou, dos últimos 90 dias. Não dá acesso a nenhum backlog.'))),
+        h('span', { class: 'small muted', id: idG + '-a' }, 'Vê a atividade dos agentes (abas Fluxo e Registro): execuções por agente e por projeto, dos últimos 90 dias. O apelido só aparece quando o gestor filtra por ele, e a consulta fica registrada. Não dá acesso a nenhum backlog.'))),
       notaG, blocoConfG);
     el.marcado = () => cb.checked;
     el.gestor = () => gestorProprio;

@@ -2,7 +2,7 @@
 // Mesmo padrão dos outros: Supabase simulado por page.route, dados fictícios (apelidos de bicho, e-mails em
 // example.com), nada vai à rede. Contrato: time_agentes/LEIAME.md (fase 2) e a migration 20261215e.
 const { test, expect } = require('@playwright/test');
-const { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
+const { montar, execucoesContrato, entrarComSenha, armazenamento, PAGINA, USER_ID, CODIGO } = require('./simulador');
 
 const OUTRO = '00000000-0000-4000-8000-000000000002';
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
@@ -372,9 +372,12 @@ test('ciclo de 30 s: resposta que chega com a aba já escondida não agenda a pr
   await expect(cartaoNum(page, 'Execuções').locator('.valor')).toHaveText('26');
   await page.clock.runFor(30500);
   await expect.poll(() => soltar !== null).toBe(true);
+  const antes = await page.locator('.quando').textContent();
   await esconderAba(page, true);
   soltar();
-  await expect.poll(() => page.locator('.quando').textContent()).toMatch(/^Atualizado às/);
+  // espera a resposta atrasada ser desenhada (a hora muda), não só o texto da primeira carga
+  await expect.poll(() => page.locator('.quando').textContent()).not.toBe(antes);
+  await expect(page.locator('.quando')).toHaveText(/^Atualizado às/);
   await page.waitForFunction(() => true);
   await page.clock.runFor(120000);
   await assentar(page);
@@ -464,12 +467,14 @@ test('Registro: lista, contador, filtros pelo servidor e paginação pelo cursor
   await expect(page.locator('.contador')).toHaveText('Mostrando 4 de 5 execuções');
   const linhas = page.locator('table.reg tbody tr');
   await expect(linhas).toHaveCount(4);
-  await expect(linhas.nth(0).locator('td[data-r="Apelido"]')).toHaveText('tucano');
+  // sem o filtro de apelido não há coluna Apelido, nem se o servidor (contrato antigo) mandar o apelido
+  expect(await page.locator('table.reg thead th').allTextContents()).toEqual(['Início', 'Agente', 'Projeto', 'Situação', 'Duração', 'Fim']);
+  await expect(page.locator('table.reg td[data-r="Apelido"]')).toHaveCount(0);
+  expect(await page.locator('#painel-vg').innerText()).not.toMatch(/tucano|arara|sem apelido/i);
   await expect(linhas.nth(0).locator('td[data-r="Situação"]')).toHaveText('✓Concluída');
   await expect(linhas.nth(0).locator('td[data-r="Duração"]')).toHaveText('12 min');
   await expect(linhas.nth(1).locator('td[data-r="Duração"]')).toHaveText('há 22 min');
   await expect(linhas.nth(1).locator('td[data-r="Fim"]')).toHaveText('—sem informação');
-  await expect(linhas.nth(2).locator('td[data-r="Apelido"]')).toHaveText('sem apelido');
   await expect(linhas.nth(2).locator('td[data-r="Projeto"]')).toHaveText('(outro)');
   // cabeçalhos não ordenam
   await expect(page.locator('table.reg th button, table.reg th[aria-sort]')).toHaveCount(0);
@@ -477,6 +482,7 @@ test('Registro: lista, contador, filtros pelo servidor e paginação pelo cursor
   await expect(linhas).toHaveCount(5);
   expect(chamadas('atividade_execucoes')[1].args).toMatchObject({ p_cursor: 'c1f', p_limite: 100 });
   await expect(linhas.nth(4)).toBeFocused();
+  await expect(page.locator('table.reg td[data-r="Apelido"]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Mostrar mais 100' })).toHaveCount(0);
   await expect(page.locator('.contador')).toHaveText('Mostrando 5 de 5 execuções');
   // filtros: cada mudança chama o servidor uma vez
@@ -615,7 +621,7 @@ test('Registro do administrador: apagar as execuções de um apelido, com redigi
 // ---------------------------------------------------------------------------------------------
 // Nenhuma visão por pessoa (1.1)
 // ---------------------------------------------------------------------------------------------
-test('nenhuma agregação por apelido: o apelido só aparece na coluna Apelido; Fluxo sem apelido mesmo se o servidor mandar', async ({ page }) => {
+test('nenhuma agregação por apelido: o apelido só aparece na coluna Apelido, com o filtro; sem ele e no Fluxo, nunca, mesmo se o servidor mandar', async ({ page }) => {
   const sujo = resumo({
     agora: [{ agente: 'ux-ui', projeto: 'rudder-pm', projeto_nome: 'Rudder PM', inicio: iso(5 * MIN), apelido: 'tucano' }],
     agentes: AGENTES_CHEIO.map(l => Object.assign({}, l, { apelido: 'tucano', apelidos: ['tucano', 'arara'] })),
@@ -624,18 +630,26 @@ test('nenhuma agregação por apelido: o apelido só aparece na coluna Apelido; 
   });
   const muitas = [];
   for (let i = 0; i < 6; i++) muitas.push(exec('qa-revisor', i % 2 ? 'arara' : 'tucano', 'ok', 30 + i * 10));
-  await entrar(page, GESTOR, { atividade_resumo: sujo, atividade_execucoes: { execucoes: muitas, tem_mais: false, proximo: null, total: 6 } }, { hash: '#/fluxo' });
+  // servidor com defeito: sem filtro, manda o apelido em toda linha; com filtro, segue o contrato
+  const contrato = execucoesContrato(muitas);
+  await entrar(page, GESTOR, { atividade_resumo: sujo, atividade_execucoes: a => (a.p_apelido ? contrato(a) : { execucoes: muitas, tem_mais: false, proximo: null, total: 6 }) }, { hash: '#/fluxo' });
   await expect(cartaoNum(page, 'Execuções').locator('.valor')).toHaveText('26');
   expect(await page.locator('#painel-vg').innerText()).not.toMatch(/tucano|arara/i);
   await page.getByRole('tab', { name: 'Registro' }).click();
   await expect(page.locator('table.reg tbody tr')).toHaveCount(6);
-  // cada ocorrência de apelido está numa célula da coluna Apelido, uma por execução
-  const ocorrencias = await page.evaluate(() => {
+  const ocorrencias = () => page.evaluate(() => {
     const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT); const r = []; let n;
     while ((n = w.nextNode())) if (/tucano|arara/i.test(n.nodeValue)) r.push(n.parentElement.closest('td') ? n.parentElement.closest('td').getAttribute('data-r') : n.parentElement.tagName);
     return r;
   });
-  expect(ocorrencias).toEqual(['Apelido', 'Apelido', 'Apelido', 'Apelido', 'Apelido', 'Apelido']);
+  // sem o filtro: nenhum apelido na página
+  expect(await ocorrencias()).toEqual([]);
+  // com o filtro: cada ocorrência está numa célula da coluna Apelido (uma por execução) ou na faixa do filtro
+  await page.getByLabel('Apelido (exato)').fill('tucano');
+  await page.getByRole('button', { name: 'Filtrar' }).click();
+  await expect(page.locator('table.reg tbody tr')).toHaveCount(3);
+  expect((await ocorrencias()).filter(x => x === 'Apelido')).toEqual(['Apelido', 'Apelido', 'Apelido']);
+  expect((await ocorrencias()).filter(x => x !== 'Apelido' && x !== 'STRONG' && x !== 'P')).toEqual([]);
   // nenhum controle que agrupe, ordene ou liste por apelido
   await expect(page.locator('select option').filter({ hasText: /tucano|arara/i })).toHaveCount(0);
   await expect(page.locator('a').filter({ hasText: /tucano|arara/i })).toHaveCount(0);
@@ -692,9 +706,9 @@ test('administração: papel "Gestor da ferramenta" com confirmação ao ligar, 
   await page.getByRole('button', { name: 'Alterar papéis e projetos de leitora@example.com' }).click();
   const jan = page.getByRole('dialog');
   const gestor = jan.getByRole('checkbox', { name: /Gestor da ferramenta/ });
-  await expect(gestor).toHaveAccessibleDescription(/Vê a atividade dos agentes \(abas Fluxo e Registro\)/);
+  await expect(gestor).toHaveAccessibleDescription(/Vê a atividade dos agentes \(abas Fluxo e Registro\).*O apelido só aparece quando o gestor filtra por ele, e a consulta fica registrada\./);
   await gestor.check();
-  await expect(jan.getByText(/O gestor vê apelidos ligados a horários de uso\. Use só para quem cuida da ferramenta; é proibido usar para avaliar pessoas\. Confirma\?/)).toBeVisible();
+  await expect(jan.getByText(/O gestor pode procurar as execuções de um apelido, com os horários de uso\. Use só para quem cuida da ferramenta; é proibido usar para avaliar pessoas\. Confirma\?/)).toBeVisible();
   await jan.getByRole('button', { name: 'Salvar papéis' }).click();
   await expect(jan.getByText('Marque "Confirmo" para dar o papel de gestor da ferramenta.')).toBeVisible();
   expect(chamadas('adm_membro_incluir')).toHaveLength(0);

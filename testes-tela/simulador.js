@@ -113,6 +113,31 @@ async function montar(page, cenario) {
   return est;
 }
 
+// atividade_execucoes no contrato da fase 2 depois do gate (M2): devolve uma função para o cenário.rpc.
+// - apelido em cada linha só quando p_apelido vem (comparação exata, sem maiúsculas);
+// - com o filtro de apelido, página sempre de 100 e sem total; sem ele, p_limite (até 100) e total;
+// - cursor "c" + posição em hexadecimal; projetos_90_dias na primeira página (sem cursor).
+// todas: [{ agente, projeto, projeto_nome, apelido, situacao, inicio, fim, duracao_seg }], da mais recente para a mais antiga.
+function execucoesContrato(todas, projetos90) {
+  return a => {
+    const ap = a.p_apelido ? String(a.p_apelido).toLowerCase() : null;
+    const filtradas = todas.filter(x => (!a.p_agente || x.agente === a.p_agente) && (!a.p_projeto || x.projeto === a.p_projeto)
+      && (!a.p_situacoes || a.p_situacoes.indexOf(x.situacao) >= 0) && (!ap || String(x.apelido || '').toLowerCase() === ap));
+    const lim = ap ? 100 : Math.min(100, Number(a.p_limite) || 100);
+    const ini = a.p_cursor ? parseInt(String(a.p_cursor).slice(1), 16) : 0;
+    const fatia = filtradas.slice(ini, ini + lim).map(x => {
+      const l = Object.assign({}, x);
+      if (!ap) delete l.apelido;
+      return l;
+    });
+    const temMais = filtradas.length > ini + lim;
+    const r = { execucoes: fatia, tem_mais: temMais, proximo: temMais ? 'c' + (ini + lim).toString(16) : null };
+    if (!ap) r.total = filtradas.length;
+    if (!a.p_cursor) r.projetos_90_dias = projetos90 || [];
+    return r;
+  };
+}
+
 async function entrarComSenha(page, senha) {
   await page.getByLabel('E-mail').fill(EMAIL);
   await page.getByLabel('Senha', { exact: true }).fill(senha || SENHA);
@@ -128,4 +153,4 @@ async function armazenamento(page) {
   }));
 }
 
-module.exports = { montar, entrarComSenha, armazenamento, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
