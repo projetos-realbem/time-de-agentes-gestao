@@ -11,6 +11,8 @@
 //   além da sessão no sessionStorage (filtros, rota e projeto ficam na memória).
 //   Sair, sessão terminada, acesso negado, apagar o próprio autenticador e erro
 //   de sessão apagam a chave. Sem aviso entre abas (BroadcastChannel fechado);
+//   a sessão guardada só é aceita num F5 (tipo de navegação "reload"); 30 minutos
+//   sem interação encerram a sessão no servidor (B4);
 // - todo dado do banco entra como texto (textContent / createTextNode / setAttribute);
 //   nenhum innerHTML (a política de conteúdo recusa, por Trusted Types);
 // - nenhum identificador de item no endereço nem no título da aba;
@@ -84,7 +86,41 @@
   }
   // J1 ("Entrar de novo") recarrega com #sessao-terminou: apaga antes de o cliente ler a aba.
   if (location.hash === '#sessao-terminou') ARM.limpar();
+  // A sessão guardada na aba só vale num F5 (parecer de Segurança de 16/12/2026). Em qualquer
+  // outra chegada (navegação comum, "Voltar"/"Avançar", aba nova por window.open, prerender,
+  // aba duplicada ou reaberta, que o navegador restaura como back_forward) a chave é apagada
+  // antes de o cliente ler a aba. Sem a API de navegação, vale como "não é F5".
+  const tipoNavegacao = (() => {
+    try { const e = performance.getEntriesByType('navigation')[0]; return (e && e.type) || null; } catch (e) { return null; }
+  })();
+  if (tipoNavegacao !== 'reload') ARM.limpar();
   const haviaSessao = ARM.temSessao();
+
+  // B4: 30 minutos sem interação (tecla, clique, toque, roda do mouse) encerram a sessão no
+  // servidor. O horário do último uso fica na aba (CFG.storageKey + '-ultimo-uso') para o F5
+  // não zerar o relógio. Só evento real da pessoa conta (isTrusted): chamadas ao banco,
+  // atualização automática, rotas trocadas por script e eventos sintéticos não contam.
+  const LIMITE_INATIVO_MS = 30 * 60 * 1000;
+  const CHAVE_USO = CFG.storageKey + '-ultimo-uso';
+  const USO = { comSessao: false, ultimo: 0, encerrando: false };
+  function marcarUso(agora) {
+    if (!USO.comSessao || USO.encerrando) return;
+    USO.ultimo = agora || Date.now();
+    ARM.adaptador.setItem(CHAVE_USO, String(USO.ultimo));
+  }
+  function usoGuardado() {
+    const n = Number(ARM.adaptador.getItem(CHAVE_USO));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  const inativo = () => USO.comSessao && !USO.encerrando && Date.now() - USO.ultimo >= LIMITE_INATIVO_MS;
+  ['keydown', 'pointerdown', 'touchstart', 'wheel'].forEach(tipo => document.addEventListener(tipo, ev => {
+    if (!ev.isTrusted) return;
+    if (inativo()) return encerrarPorInatividade(); // passou do limite com a aba parada: não revive
+    marcarUso();
+  }, { capture: true, passive: true }));
+  function vigiarUso() { if (inativo()) encerrarPorInatividade(); }
+  setInterval(vigiarUso, 15000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) vigiarUso(); });
 
   const sb = window.supabase.createClient(CFG.url, CFG.chave, {
     auth: { persistSession: true, storage: ARM.adaptador, autoRefreshToken: true, detectSessionInUrl: false, storageKey: CFG.storageKey },
@@ -94,6 +130,10 @@
   // manda cada evento de sessão (com os tokens) a toda aba da mesma origem, que é dividida
   // com o Lab Dame. Fechado aqui, antes de qualquer evento: a sessão não sai desta aba.
   try { if (sb.auth.broadcastChannel) { sb.auth.broadcastChannel.close(); sb.auth.broadcastChannel = null; } } catch (e) { /* segue */ }
+  // Página devolvida pelo "Voltar" sem recarregar (cache de ida e volta do navegador): o script
+  // não roda de novo, então a regra do back_forward é aplicada aqui. A sessão esteve na aba
+  // enquanto outra página da mesma origem rodava nela: encerra no servidor e pede entrada.
+  window.addEventListener('pageshow', ev => { if (ev.persisted) voltouPeloHistorico(); });
 
   // Estado: só na memória desta aba (nada disto vai para o armazenamento).
   const S = {
@@ -354,26 +394,51 @@
     if (ev === 'SIGNED_OUT' && S.logado && !S.saindo) sessaoTerminou();
   });
   let j1 = null;
-  function sessaoTerminou() {
+  function sessaoTerminou(texto) {
     ARM.limpar();
+    USO.comSessao = false;
     if (j1 || S.saindo) return;
     S.logado = false;
     j1 = janela('A sua sessão terminou', { fixa: true });
     const b = botao('Entrar de novo', 'p', () => { S.saindo = true; location.replace(BASE + '#sessao-terminou'); location.reload(); });
-    j1.trocar('A sua sessão terminou', h('p', null, 'Entre de novo para continuar.'), h('div', { class: 'botoes' }, b));
+    j1.trocar('A sua sessão terminou', h('p', null, texto || 'Entre de novo para continuar.'), h('div', { class: 'botoes' }, b));
     b.focus();
   }
   async function sair() {
     S.saindo = true;
+    USO.comSessao = false;
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* sem internet: recarrega do mesmo jeito */ }
     ARM.limpar(); // sem internet, o signOut não apaga: apaga aqui de todo jeito
     location.replace(BASE);
   }
   async function encerrarSemRecarregar() {
+    USO.comSessao = false;
     try { await sb.auth.signOut({ scope: 'local' }); } catch (e) { /* segue */ }
     ARM.limpar();
     S.user = null; S.logado = false; S.cadastrado = null;
   }
+  // signOut({ scope: 'local' }) no supabase-js 2.120: apaga a sessão do armazenamento e chama
+  // POST /auth/v1/logout?scope=local com o token desta sessão, que o servidor revoga (só esta
+  // sessão; outras entradas da mesma pessoa, em outro aparelho, continuam). Sem internet, a
+  // revogação não acontece, mas a aba fica limpa do mesmo jeito.
+  async function encerrarPorInatividade() {
+    if (USO.encerrando) return;
+    USO.encerrando = true;
+    S.logado = false; // o SIGNED_OUT do signOut não abre a janela genérica
+    try {
+      await encerrarSemRecarregar();
+      sessaoTerminou('Por inatividade, a sua sessão foi encerrada. Entre de novo para continuar.');
+    } finally { USO.encerrando = false; }
+  }
+  async function voltouPeloHistorico() {
+    if (!USO.comSessao && !ARM.temSessao()) return;
+    await encerrarSemRecarregar();
+    if (j1) { j1.close(); j1 = null; }
+    S.rotaPedida = '';
+    telaEntrada({ sessaoTerminou: true });
+  }
+  // a partir daqui a página guarda uma sessão: o relógio de inatividade começa a contar
+  function comecarRelogio() { USO.comSessao = true; marcarUso(); }
   // Depois do F5: a sessão guardada na aba passa pela mesma decisão de depois da senha,
   // conferida no servidor (listFactors consulta o login). Só aal2 entra direto no painel.
   async function retomarSessao() {
@@ -384,6 +449,12 @@
     const sessao = s && s.data && s.data.session;
     if (!sessao) { await encerrarSemRecarregar(); return telaEntrada({ sessaoTerminou: true }); }
     S.user = sessao.user || null;
+    if (!USO.comSessao) {
+      // depois do F5, o relógio continua de onde parou; sem horário guardado, vale como vencido
+      USO.comSessao = true;
+      USO.ultimo = usoGuardado();
+      if (inativo()) { telaEntrada(); return encerrarPorInatividade(); }
+    }
     await decidirFator(S.user && S.user.email, true);
   }
   function telaSemConexao() {
@@ -412,7 +483,7 @@
   function telaEntrada(op) {
     op = op || {};
     const col = telaSimples('Entrar', false, h('ul', { class: 'ajuda-entrada' },
-      h('li', null, h('span', { 'aria-hidden': 'true' }, '🔒'), h('span', null, 'Por segurança, a sessão fica só nesta aba: ao fechar a aba, você entra de novo.')),
+      h('li', null, h('span', { 'aria-hidden': 'true' }, '🔒'), h('span', null, 'Por segurança, a sessão fica só nesta aba e termina depois de 30 minutos sem uso. Ao fechar a aba, você entra de novo.')),
       h('li', null, h('span', { 'aria-hidden': 'true' }, '?'), h('span', null, 'Esqueceu a senha ou perdeu o celular com o autenticador? Fale com um administrador do painel. Este painel não envia e-mail.'))));
     const cEmail = campoTexto('E-mail', { type: 'email', autocomplete: 'username', value: op.email || '' });
     const cSenha = campoTexto('Senha', { type: 'password', autocomplete: 'current-password' });
@@ -458,6 +529,7 @@
           return;
         }
         S.user = r.data.user;
+        comecarRelogio();
         await decidirFator(email);
       });
     });

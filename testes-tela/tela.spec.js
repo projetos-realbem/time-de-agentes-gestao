@@ -281,7 +281,7 @@ test('sessão terminada: renovação falha e a janela pede nova entrada', async 
   await j1.getByRole('button', { name: 'Entrar de novo' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'A sua sessão terminou' })).toContainText('Entre de novo para continuar.');
   await expect(page.getByRole('heading', { name: 'Entrar' })).toBeVisible();
-  await expect(page.getByText('Por segurança, a sessão fica só nesta aba: ao fechar a aba, você entra de novo.')).toBeVisible();
+  await expect(page.getByText('Por segurança, a sessão fica só nesta aba e termina depois de 30 minutos sem uso. Ao fechar a aba, você entra de novo.')).toBeVisible();
   await conferirArmazenamento(page, { vazio: true });
 });
 
