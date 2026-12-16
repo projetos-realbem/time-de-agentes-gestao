@@ -25,7 +25,7 @@ const CODIGO = '123456';
 
 const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 
-// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | {status, body} }, refreshFalha,
+// cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | promessa | {__status, body} }, refreshFalha,
 //            noContexto: simula no contexto inteiro (vale também para abas novas) }
 // est (mutável durante o teste): refreshFalha, sessaoEncerrada (o servidor não reconhece mais a sessão), userRede (sem conexão em /user)
 async function montar(page, cenario) {
@@ -112,7 +112,9 @@ async function montar(page, cenario) {
       est.chamadas.push({ nome, args: corpo, perfil: req.headers()['content-profile'] });
       const h = cenario.rpc && cenario.rpc[nome];
       if (!h) return json(route, 404, { code: 'PGRST202', message: 'nao simulado' });
-      const r = typeof h === 'function' ? h(corpo, est) : h;
+      // a resposta pode ser uma promessa (para o estado "carregando" e respostas fora de ordem)
+      const r = await (typeof h === 'function' ? h(corpo, est) : h);
+      if (page.isClosed()) return;
       if (r && r.__status) return json(route, r.__status, r.body);
       return json(route, 200, r);
     }
@@ -125,6 +127,31 @@ async function montar(page, cenario) {
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(e.violatedDirective + ' ' + e.blockedURI));
   });
   return est;
+}
+
+// atividade_execucoes no contrato da fase 2 depois do gate (M2): devolve uma função para o cenário.rpc.
+// - apelido em cada linha só quando p_apelido vem (comparação exata, sem maiúsculas);
+// - com o filtro de apelido, página sempre de 100 e sem total; sem ele, p_limite (até 100) e total;
+// - cursor "c" + posição em hexadecimal; projetos_90_dias na primeira página (sem cursor).
+// todas: [{ agente, projeto, projeto_nome, apelido, situacao, inicio, fim, duracao_seg }], da mais recente para a mais antiga.
+function execucoesContrato(todas, projetos90) {
+  return a => {
+    const ap = a.p_apelido ? String(a.p_apelido).toLowerCase() : null;
+    const filtradas = todas.filter(x => (!a.p_agente || x.agente === a.p_agente) && (!a.p_projeto || x.projeto === a.p_projeto)
+      && (!a.p_situacoes || a.p_situacoes.indexOf(x.situacao) >= 0) && (!ap || String(x.apelido || '').toLowerCase() === ap));
+    const lim = ap ? 100 : Math.min(100, Number(a.p_limite) || 100);
+    const ini = a.p_cursor ? parseInt(String(a.p_cursor).slice(1), 16) : 0;
+    const fatia = filtradas.slice(ini, ini + lim).map(x => {
+      const l = Object.assign({}, x);
+      if (!ap) delete l.apelido;
+      return l;
+    });
+    const temMais = filtradas.length > ini + lim;
+    const r = { execucoes: fatia, tem_mais: temMais, proximo: temMais ? 'c' + (ini + lim).toString(16) : null };
+    if (!ap) r.total = filtradas.length;
+    if (!a.p_cursor) r.projetos_90_dias = projetos90 || [];
+    return r;
+  };
 }
 
 async function entrarComSenha(page, senha) {
@@ -167,4 +194,4 @@ async function conferirArmazenamento(page, opcoes) {
 }
 const sessaoGuardada = page => page.evaluate(k => sessionStorage.getItem(k), CHAVE);
 
-module.exports = { montar, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, CHAVE, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };

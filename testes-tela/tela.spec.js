@@ -235,7 +235,7 @@ test('administração: alerta de autenticador, ativar e apagar autenticador', as
   const eu = page.getByRole('article', { name: 'pessoa@example.com' });
   await expect(eu.getByText('Este é você.')).toBeVisible();
   await expect(eu.getByRole('button', { name: /Ativar|Desativar|Apagar/ })).toHaveCount(0);
-  // "Gestor da ferramenta" escondido até a fase 2
+  // ninguém aqui é gestor: o papel não aparece nos cartões (fase 2: só aparece para quem tem)
   await expect(page.getByText('Gestor da ferramenta')).toHaveCount(0);
   // nunca ativado: sem "Apagar autenticador"
   const novo = page.getByRole('article', { name: 'novo@example.com' });
