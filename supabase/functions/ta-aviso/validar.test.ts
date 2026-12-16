@@ -25,6 +25,14 @@ test('validarAviso devolve só os campos da lista (objeto novo)', () => {
   assert.notEqual(v, o)
 })
 
+test('apelidos que o plugin 1.5.0 gera sozinho são aceitos: "sem-apelido" e a parte do e-mail antes do @ normalizada', () => {
+  const base = { tipo: 'fim_sessao', versao: '1.5.0', sessao: '0'.repeat(32) }
+  for (const apelido of ['sem-apelido', 'zz.fulano-tag', 'x-', 'jos-.-vila', 'a'.repeat(40), 'a_b']) {
+    assert.ok(validarAviso({ ...base, apelido }), apelido)
+  }
+  assert.equal(validarAviso({ ...base, apelido: 'a'.repeat(41) }), null)
+})
+
 test('chaveConfere: só a igual exata; guardada curta nunca confere', async () => {
   const g = 'k'.repeat(40)
   assert.equal(await chaveConfere(g, g), true)
