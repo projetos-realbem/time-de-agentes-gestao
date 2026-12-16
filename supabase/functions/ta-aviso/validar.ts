@@ -87,36 +87,72 @@ export function apelidoEmbaralhado(apelido: string, sal: string): Promise<string
   return hmac('apelido:' + apelido.toLowerCase(), sal)
 }
 
-// endereço IPv4 ou IPv6 (só os caracteres; não precisa ser perfeito, só não
-// deixar texto livre virar origem)
+// Só os caracteres de um endereço IPv4 ou IPv6 (filtro rápido antes de decompor)
 const IP = /^[0-9A-Fa-f:.]{2,45}$/
-const ip = (v: string | null | undefined): string | null => {
-  const e = (v ?? '').trim()
-  return IP.test(e) ? e : null
+
+function ipv4(e: string): string | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(e)
+  if (!m) return null
+  const n = m.slice(1).map(Number)
+  return n.every((x) => x <= 255) ? n.join('.') : null
 }
 
-/** Valores candidatos a origem, como chegaram (para o modo de conferência). */
+/**
+ * IPv6 reduzido ao bloco /64 ("2001:db8:a:b::/64"): um cliente IPv6 costuma
+ * receber um /64 inteiro e trocar de endereço dentro dele à vontade, o que
+ * escaparia do limite por origem (recomendação da Segurança, 16/12/2026).
+ * IPv4 escrito como IPv6 (::ffff:a.b.c.d) volta a ser o IPv4.
+ */
+function ipv6Bloco(e: string): string | null {
+  let s = e.toLowerCase()
+  const fim4 = /^(.*:)([0-9.]+)$/.exec(s)
+  if (fim4 && s.includes('.')) {
+    const v4 = ipv4(fim4[2])
+    if (!v4) return null
+    const n = v4.split('.').map(Number)
+    s = fim4[1] + ((n[0] << 8) | n[1]).toString(16) + ':' + ((n[2] << 8) | n[3]).toString(16)
+  }
+  const partes = s.split('::')
+  if (partes.length > 2) return null
+  const grupos = (t: string) => t === '' ? [] : t.split(':')
+  const a = grupos(partes[0]), b = partes.length === 2 ? grupos(partes[1]) : []
+  if (![...a, ...b].every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null
+  if (partes.length === 1 ? a.length !== 8 : a.length + b.length > 7) return null
+  const g = [...a, ...Array(8 - a.length - b.length).fill('0'), ...b].map((x) => parseInt(x, 16))
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) {
+    return [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.')
+  }
+  return g.slice(0, 4).map((x) => x.toString(16)).join(':') + '::/64'
+}
+
+/** Endereço pronto para virar origem (IPv4 normalizado ou bloco /64 do IPv6), ou null se não for endereço. */
+export function ipDe(v: string | null | undefined): string | null {
+  const e = (v ?? '').trim()
+  if (!IP.test(e)) return null
+  return e.includes(':') ? ipv6Bloco(e) : ipv4(e)
+}
+
+/** Valores candidatos a origem, já normalizados (para o modo de conferência). */
 export function candidatosDeOrigem(h: Headers) {
   const xff = (h.get('x-forwarded-for') ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '')
   return {
     xff_quantos: xff.length,
-    xff_primeiro: ip(xff[0]),
-    xff_ultimo: ip(xff.at(-1)),
-    cf_connecting_ip: ip(h.get('cf-connecting-ip')),
-    x_real_ip: ip(h.get('x-real-ip')),
+    xff_primeiro: ipDe(xff[0]),
+    xff_ultimo: ipDe(xff.at(-1)),
+    cf_connecting_ip: ipDe(h.get('cf-connecting-ip')),
+    x_real_ip: ipDe(h.get('x-real-ip')),
   }
 }
 
 /**
- * Origem para o limite por origem (M1 do gate da fase 2): o ÚLTIMO valor do
- * x-forwarded-for, o que o gateway do Supabase acrescenta. O primeiro (ou
- * qualquer um antes do último) pode ter sido escrito por quem chama.
- * A CONFERIR com uma chamada real depois da publicação (modo de conferência,
- * ver LEIAME): se o último for o endereço de um intermediário (o mesmo para
- * todos), trocar aqui pelo cf-connecting-ip, desde que ele não mude com um
- * cabeçalho forjado.
+ * Origem para o limite por origem (M1 do gate da fase 2): o cf-connecting-ip;
+ * sem ele, o PRIMEIRO valor do x-forwarded-for.
+ * Prova com chamada real em 16/12/2026 (modo de conferência, LEIAME): no
+ * gateway das Edge Functions o cliente controla o ÚLTIMO valor do
+ * x-forwarded-for; o cf-connecting-ip e o primeiro valor são o endereço real e
+ * não mudam com cabeçalho forjado.
  */
-export function enderecoDe(cabecalho: string | null): string {
-  const lista = (cabecalho ?? '').split(',').map((x) => x.trim()).filter((x) => x !== '')
-  return ip(lista.at(-1)) ?? 'sem-origem'
+export function enderecoDe(h: Headers): string {
+  const c = candidatosDeOrigem(h)
+  return c.cf_connecting_ip ?? c.xff_primeiro ?? 'sem-origem'
 }

@@ -30,15 +30,30 @@ const valido = () => ({ tipo: 'inicio', agente: 'arquiteto', pasta: 'QZPasta', a
 const req = (headers: Record<string, string>, body: BodyInit | null, extra: Record<string, unknown> = {}) =>
   tratar!(new Request(URL_F, { method: 'POST', headers, body, ...extra } as RequestInit))
 
-test('[RISCO a confirmar] origem: trocar o primeiro x-forwarded-for (que o cliente escreve) não pode mudar a origem', async () => {
-  // Proxies (Cloudflare, Kong) ACRESCENTAM o endereço real no fim do x-forwarded-for e mantêm o que o
-  // cliente mandou na frente. A função usa o PRIMEIRO; quem abusa da chave troca o primeiro a cada aviso
-  // e escapa do limite por origem (C6), e o global vira interruptor.
-  await req({ 'x-ta-chave': CHAVE, 'x-forwarded-for': '203.0.113.1, 198.51.100.7' }, JSON.stringify(valido()))
+test('origem: trocar o ÚLTIMO x-forwarded-for (que o cliente controla, prova real de 16/12/2026) não muda a origem', async () => {
+  // No gateway das Edge Functions o cliente controla o último valor; o primeiro e o cf-connecting-ip são o
+  // endereço real. Quem abusa da chave e troca o último a cada aviso não pode escapar do limite por origem (C6).
+  await req({ 'x-ta-chave': CHAVE, 'x-forwarded-for': '198.51.100.7, 203.0.113.1' }, JSON.stringify(valido()))
   const a = chamadasBanco.at(-1)!.body.p_origem
-  await req({ 'x-ta-chave': CHAVE, 'x-forwarded-for': '203.0.113.2, 198.51.100.7' }, JSON.stringify(valido()))
+  await req({ 'x-ta-chave': CHAVE, 'x-forwarded-for': '198.51.100.7, 203.0.113.2' }, JSON.stringify(valido()))
   const b = chamadasBanco.at(-1)!.body.p_origem
-  assert.equal(a, b, 'mesmo endereço real (o último), origem diferente: o limite por origem é contornável')
+  assert.equal(a, b, 'mesmo endereço real (o primeiro), origem diferente: o limite por origem é contornável')
+})
+
+test('origem: com cf-connecting-ip, nada do x-forwarded-for muda a origem', async () => {
+  await req({ 'x-ta-chave': CHAVE, 'cf-connecting-ip': '198.51.100.8', 'x-forwarded-for': '203.0.113.1' }, JSON.stringify(valido()))
+  const a = chamadasBanco.at(-1)!.body.p_origem
+  await req({ 'x-ta-chave': CHAVE, 'cf-connecting-ip': '198.51.100.8', 'x-forwarded-for': '203.0.113.2, 203.0.113.3' },
+    JSON.stringify(valido()))
+  assert.equal(chamadasBanco.at(-1)!.body.p_origem, a)
+})
+
+test('modo de conferência sem o segredo TA_AVISO_CONFERIR: não responde resumos (nem com a chave certa)', async () => {
+  const r = await req({ 'x-ta-chave': CHAVE, 'x-ta-conferir': 'origem', 'x-forwarded-for': '198.51.100.9' }, 'QZ não é json')
+  assert.equal(r.status, 400)
+  const j = await r.json()
+  assert.equal(j.resultado, 'recusado')
+  assert.ok(!('origem' in j) && !('xff_primeiro' in j))
 })
 
 test('corpo sem content-length (em partes) e maior que 2 KB: 413 sem chamar o banco', async () => {
