@@ -2094,7 +2094,7 @@
       grupos.forEach(g => {
         const doGrupo = vis.filter(i => i.grupo === g);
         if (!doGrupo.length) return;
-        blocos.push(h('section', { 'aria-label': g },
+        blocos.push(h('section', { class: 'grupo-itens', 'aria-label': g },
           h('h2', { class: 'grupo-t' }, g + ' (' + doGrupo.length + ')'),
           h('div', { class: 'cab-tab', 'aria-hidden': 'true' }, h('span', null, 'Id'), h('span', null, 'Título'), h('span', null, 'Prioridade'), h('span', null, 'Situação'), h('span', null, 'Prazo'), h('span', null, 'Depende de')),
           h('ul', { class: 'itens' }, doGrupo.map(i => h('li', null, linhaItem(i))))));
@@ -2110,7 +2110,8 @@
     const prazo = i.situacao === 'concluido' && i.concluido_em ? 'Concluído em ' + i.concluido_em : i.prazo;
     const b = h('button', { type: 'button', class: 'item' + (i.sumiu ? ' sumiu-i' : ''), 'data-item': '' },
       h('span', { class: 'mono c-id' }, i.id),
-      h('span', { class: 'c-t' }, h('span', { class: 't' }, i.titulo), (seg || i.sumiu) ? ' ' : null, seg ? seloSeg() : null, i.sumiu ? ' ' : null, i.sumiu ? seloSumiu() : null),
+      // título como bloco e os selos numa linha abaixo, na mesma célula (não disputam largura com o título)
+      h('span', { class: 'c-t' }, h('span', { class: 't' }, i.titulo), (seg || i.sumiu) ? ' ' : null, (seg || i.sumiu) ? h('span', { class: 'selos-t' }, seg ? seloSeg() : null, i.sumiu ? seloSumiu() : null) : null),
       h('span', { class: 'c-sel' }, seloPrio(i.prioridade)),
       h('span', { class: 'c-sel' }, seloSit(i.situacao)),
       h('span', { class: 'small' }, h('span', { class: 'rot-m muted' }, 'Prazo: '), valor(prazo)),
