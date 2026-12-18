@@ -1,5 +1,5 @@
 // Time de agentes, fase 2: recebe o aviso de início ou fim de um agente do plugin
-// time-de-produto, mandado pelo gancho (hooks) na máquina de quem usa o Claude Code.
+// agentes-realbem (antigo time-de-produto), mandado pelo gancho (hooks) na máquina de quem usa o Claude Code.
 //
 // Quem manda prova que pode com a chave de envio no cabeçalho x-ta-chave. A chave
 // é um segredo DESTA função (TA_AVISO_CHAVE, 32 caracteres ou mais), não uma chave

@@ -1195,8 +1195,8 @@
   function vazioNuncaAtividade() {
     return h('div', { class: 'vazio esq' },
       h('h2', null, 'Ainda não chegou nenhuma execução'),
-      h('p', null, 'As execuções aparecem aqui quando alguém usa um agente do plugin time-de-produto com o envio de atividade ligado.'),
-      h('p', null, 'Para ligar o envio numa máquina, siga a seção "Painel de atividade" no README do plugin time-de-produto: ligue o envio na configuração do plugin, cole a chave de envio recebida de um administrador do painel, por canal privado, e escolha um apelido. Esta página não mostra a chave.'),
+      h('p', null, 'As execuções aparecem aqui quando alguém usa um agente do plugin agentes-realbem (antigo time-de-produto).'),
+      h('p', null, 'O envio vem ligado no agentes-realbem, sem nada a configurar: o apelido é a parte antes do @ do e-mail da conta do Claude e pode ser trocado na configuração do plugin. Para trocar o apelido, desligar o envio ou conferir o que é mandado, veja a seção "Painel de atividade" no README do plugin agentes-realbem.'),
       S.admin ? h('p', null, 'Confira também se as pastas dos projetos estão cadastradas em Administração › Projetos.') : null);
   }
 

@@ -389,14 +389,14 @@ for (const ligada of [true, false]) {
 // ---------------------------------------------------------------------------------------------
 // Estado vazio: como ligar o envio
 // ---------------------------------------------------------------------------------------------
-test('sem nenhuma execução: explica ligar o envio, colar a chave de envio e escolher um apelido; não pede endereço', async ({ page }) => {
+test('sem nenhuma execução: explica que o envio vem ligado e de onde sai o apelido; não pede chave nem endereço', async ({ page }) => {
   const nada = resumo({ agentes: [], projetos: [], envio: { primeiro_aviso_em: null, ultimo_aviso_em: null }, alertas: { limite: [], dias_sem_aviso: null } });
   await entrar(page, GESTOR, { atividade_resumo: nada }, '#/fluxo');
   await expect(page.getByRole('heading', { name: 'Ainda não chegou nenhuma execução' })).toBeVisible();
-  const p = page.getByText(/^Para ligar o envio numa máquina/);
-  await expect(p).toHaveText('Para ligar o envio numa máquina, siga a seção "Painel de atividade" no README do plugin time-de-produto: ligue o envio na configuração do plugin, cole a chave de envio recebida de um administrador do painel, por canal privado, e escolha um apelido. Esta página não mostra a chave.');
+  const p = page.getByText(/^O envio vem ligado no agentes-realbem/);
+  await expect(p).toHaveText('O envio vem ligado no agentes-realbem, sem nada a configurar: o apelido é a parte antes do @ do e-mail da conta do Claude e pode ser trocado na configuração do plugin. Para trocar o apelido, desligar o envio ou conferir o que é mandado, veja a seção "Painel de atividade" no README do plugin agentes-realbem.');
   const texto = await page.locator('#painel-vg').innerText();
-  expect(texto).not.toMatch(/endereço|URL|https?:|dados de envio/i);
+  expect(texto).not.toMatch(/endereço|URL|https?:|dados de envio|chave/i);
 });
 
 // ---------------------------------------------------------------------------------------------

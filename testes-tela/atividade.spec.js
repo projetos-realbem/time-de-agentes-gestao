@@ -251,11 +251,12 @@ test('Fluxo com pouco dado: sem percentual abaixo de 10 terminadas e sem barra c
   await expect(page.getByRole('link', { name: /^Dev Frontend:/ })).toContainText('Estimativa de squad humana: 2 h 53 min');
 });
 
-test('Fluxo sem nenhuma execução, nunca: explica como ligar o envio, sem chave nem endereço, e sem números', async ({ page }) => {
+test('Fluxo sem nenhuma execução, nunca: explica que o envio vem ligado, sem chave nem endereço, e sem números', async ({ page }) => {
   const nada = resumo({ agora: [], agentes: [], projetos: [], projetos_90_dias: [], envio: { primeiro_aviso_em: null, ultimo_aviso_em: null }, alertas: { limite: [], dias_sem_aviso: null } });
   await entrar(page, GESTOR, { atividade_resumo: nada, atividade_execucoes: { execucoes: [], tem_mais: false, proximo: null, total: 0 } }, { hash: '#/fluxo' });
   await expect(page.getByRole('heading', { name: 'Ainda não chegou nenhuma execução' })).toBeVisible();
-  await expect(page.getByText(/seção "Painel de atividade" no README do plugin time-de-produto/)).toBeVisible();
+  await expect(page.getByText(/plugin agentes-realbem \(antigo time-de-produto\)/)).toBeVisible();
+  await expect(page.getByText(/seção "Painel de atividade" no README do plugin agentes-realbem\./)).toBeVisible();
   await expect(page.getByText(AUTORIA)).toBeVisible();
   await expect(page.locator('dl.fileira')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Totais por mês' })).toBeHidden();
