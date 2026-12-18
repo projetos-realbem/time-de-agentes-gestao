@@ -4,6 +4,8 @@
 /**
  * Formato do código do agente (contrato do catálogo, 2.2; O4 do parecer de Segurança).
  * Não há lista: código no formato que não está no catálogo vira "pendente" no banco.
+ * O código vem sem o prefixo do plugin (agentes-realbem:, antes time-de-produto:);
+ * com os dois-pontos, fica fora do formato.
  * O texto desta expressão é o MESMO de time_agentes._codigo_valido, na migration
  * 20261215f_time_agentes_catalogo.sql; o teste validar.test.ts compara os dois.
  */

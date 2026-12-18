@@ -10,7 +10,7 @@ project_id = "gcdrjkqexfbuenpkvovo"
 verify_jwt = false
 
 [functions.ta-aviso]
-# Quem chama é o gancho do plugin time-de-produto, na máquina de quem usa o Claude Code
+# Quem chama é o gancho do plugin agentes-realbem (antigo time-de-produto), na máquina de quem usa o Claude Code
 # (não é um login do Supabase): a chave de envio (segredo TA_AVISO_CHAVE da função) é
 # conferida na própria função, e o banco confere o formato e os limites de novo.
 # Publicar SEMPRE pelo nome: supabase functions deploy ta-aviso
