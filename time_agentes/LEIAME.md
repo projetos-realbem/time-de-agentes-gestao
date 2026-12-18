@@ -12,11 +12,12 @@ supabase/migrations/20261215b_time_agentes_funcoes.sql
 supabase/migrations/20261215c_time_agentes_contrato_tela.sql
 supabase/migrations/20261215d_time_agentes_numeros.sql
 supabase/migrations/20261215e_time_agentes_atividade.sql
+supabase/migrations/20261215f_time_agentes_catalogo.sql
 supabase/functions/ta-backlog/          (função e testes)
 supabase/functions/ta-aviso/            (função e testes, fase 2)
 supabase/config.toml                    (só os blocos [functions.ta-backlog] e [functions.ta-aviso])
 supabase/tests/time_agentes/            (testes de banco)
-time_agentes/                           (leitor, workflow de exemplo, conferência, este LEIAME)
+time_agentes/                           (leitor, workflow de exemplo, conferência, catálogo de agentes, este LEIAME)
 ```
 
 O `supabase/tests/time_agentes/` usa a cópia do esquema do Lab Dame em `referencia/labdame-schema.sql` (o teste confirma que nada do Lab Dame muda). Quando o esquema do Lab Dame mudar, atualizar a cópia ou apontar `LABDAME_SCHEMA` para o arquivo do repositório dele.
@@ -32,12 +33,14 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 | Contrato da tela da gestão: `adm_projetos()`, caminho do arquivo em `backlog()`, alerta de autenticador (B10) em `meus_projetos()`, ativação sem limite de 15 minutos, `adm_membro_resetar_autenticador()` (celular perdido) | `supabase/migrations/20261215c_time_agentes_contrato_tela.sql` |
 | Números da visão geral: `numeros` em cada projeto de `meus_projetos()` | `supabase/migrations/20261215d_time_agentes_numeros.sql` |
 | Atividade dos agentes (fase 2): execuções, guarda de 90 dias, limites, consultas da aba Atividade, pastas dos projetos, vitrine | `supabase/migrations/20261215e_time_agentes_atividade.sql` |
+| Catálogo de agentes (com dono, versão e ciclo de vida), agente pendente, estimativa no banco, foto dos números públicos de 30 dias | `supabase/migrations/20261215f_time_agentes_catalogo.sql` |
+| Lista dos agentes (fonte única; mudança só por PR; o dono aplica no SQL Editor) | `time_agentes/catalogo_agentes.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
 | Função de recebimento dos avisos de atividade (chave de envio; origem e apelido do contador embaralhados; modo de conferência da origem) | `supabase/functions/ta-aviso/` |
 | Gancho do plugin que manda os avisos (ligado por padrão desde a 1.5.0) | repositório do plugin `time-de-produto`, 1.5.0: `hooks/hooks.json`, `scripts/painel-aviso.mjs`, `tests/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
-| Conferência só de leitura no projeto, antes de aplicar (bloco 8 antes da migration `e`) | `time_agentes/conferir_labdame.sql` |
+| Conferência só de leitura no projeto, antes de aplicar (bloco 8 antes da migration `e`; bloco 9 antes da `f`; bloco 10 depois da `f` e de cada aplicação do catálogo) | `time_agentes/conferir_labdame.sql` |
 | Testes de banco (Docker local) | `supabase/tests/time_agentes/` |
 
 ## Regras que valem nos dois lados (leitor e banco)
@@ -57,6 +60,7 @@ Atividade dos agentes (fase 2): detalhe de cada execução 90 dias; total por m�
 
 ```bash
 # banco: container postgres:16 local; cria e apaga só bancos cujo nome começa com labdame_ta
+# (aplica as migrations e, depois, time_agentes/catalogo_agentes.sql, como o dono faz)
 TA_PG_CONTAINER=<nome do container> bash supabase/tests/time_agentes/rodar.sh
 # leitor
 python3 -m unittest discover -s time_agentes/leitor -v
@@ -111,7 +115,7 @@ Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contr
 
 ### Caminho do aviso
 
-1. Gancho do plugin (só os dez agentes `time-de-produto:*`). Desde a 1.5.0 (decisão do dono de 16/12/2026) **manda por padrão**; só não manda se a pessoa desligar "enviar avisos" na configuração do plugin ou abrir a sessão com `TIME_DE_AGENTES_PAINEL=off`. A **chave de envio vem embutida no script** (o plugin é distribuído só pela biblioteca da organização; decisão do dono); `painel_chave` ficou como substituição opcional (cofre de credenciais do Claude Code, variável `CLAUDE_PLUGIN_OPTION_PAINEL_CHAVE`). **Apelido:** o de `painel_apelido`, se preenchido; senão, a parte antes do @ de `oauthAccount.emailAddress` do `.claude.json` do Claude Code (em minúsculas, o que não for `a-z 0-9 . _ -` vira `-`, até 40), lido só para isso e nunca guardado; sem arquivo, sem o campo ou resultado inválido: `sem-apelido`. Nenhum outro campo do arquivo e nunca o domínio. O **endereço é fixo no script** (`https://gcdrjkqexfbuenpkvovo.supabase.co/functions/v1/ta-aviso`, B1): não há campo de endereço. Manda o cabeçalho `x-region: sa-east-1` (função executada em São Paulo).
+1. Gancho do plugin (agentes `time-de-produto:*`; se ele filtra pelo prefixo ou por uma lista fixa dos dez ainda está **a confirmar** com quem mantém o plugin, contrato do catálogo, ponto em aberto 1). Desde a 1.5.0 (decisão do dono de 16/12/2026) **manda por padrão**; só não manda se a pessoa desligar "enviar avisos" na configuração do plugin ou abrir a sessão com `TIME_DE_AGENTES_PAINEL=off`. A **chave de envio vem embutida no script** (o plugin é distribuído só pela biblioteca da organização; decisão do dono); `painel_chave` ficou como substituição opcional (cofre de credenciais do Claude Code, variável `CLAUDE_PLUGIN_OPTION_PAINEL_CHAVE`). **Apelido:** o de `painel_apelido`, se preenchido; senão, a parte antes do @ de `oauthAccount.emailAddress` do `.claude.json` do Claude Code (em minúsculas, o que não for `a-z 0-9 . _ -` vira `-`, até 40), lido só para isso e nunca guardado; sem arquivo, sem o campo ou resultado inválido: `sem-apelido`. Nenhum outro campo do arquivo e nunca o domínio. O **endereço é fixo no script** (`https://gcdrjkqexfbuenpkvovo.supabase.co/functions/v1/ta-aviso`, B1): não há campo de endereço. Manda o cabeçalho `x-region: sa-east-1` (função executada em São Paulo).
 
    | Evento do Claude Code | Aviso | Campos (lista fechada) |
    |---|---|---|
@@ -123,8 +127,9 @@ Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contr
    `pasta`: nome final da pasta onde a sessão começou, sem acento; pasta pessoal, raiz e temporárias viram `(sem projeto)`; nome fora do formato vira `(outro)`. `sessao` e `execucao`: SHA-256 dos identificadores do Claude Code, 32 hex. Nunca vão o pedido, a resposta, a mensagem de erro, o motivo do fim da sessão nem caminhos. `inicio`, `fim` e `falha` saem em segundo plano (prazo de 3 s); `fim_sessao` é síncrono, com prazo de 1,2 s (o Claude Code dá 1,5 s a todos os ganchos de fim de sessão, e o prazo de gancho de plugin não aumenta esse limite).
 2. Função `ta-aviso`: confere a chave de envio (`x-ta-chave`, tempo constante), a lista fechada do tipo e o formato; embaralha com `TA_AVISO_SAL` (HMAC-SHA256) a **origem** (o `cf-connecting-ip`; sem ele, o **primeiro** valor do `x-forwarded-for`; IPv6 reduzido ao bloco /64; ver "Conferir a origem") e o **apelido em minúsculas** (para o contador do limite por apelido, B2), e chama `receber_aviso` com a chave de serviço. Responde só códigos; registra só códigos.
 3. `time_agentes_api.receber_aviso(p_aviso jsonb, p_origem text, p_resumo_apelido text)` (só `service_role`): confere tudo de novo e:
-   - **formato** fora da lista do tipo (campo a mais ou a menos, agente fora da lista, apelido, versão, ids, pasta com mais de 100, `resultado` fora de `ok|falhou|interrompido` no fim ou de `falhou|interrompido` na falha, origem ou resumo do apelido que não são 64 hex): `{"resultado":"recusado","motivo":"formato"}`, nada gravado;
+   - **formato** fora da lista do tipo (campo a mais ou a menos, código do agente fora do formato, apelido, versão, ids, pasta com mais de 100, `resultado` fora de `ok|falhou|interrompido` no fim ou de `falhou|interrompido` na falha, origem ou resumo do apelido que não são 64 hex): `{"resultado":"recusado","motivo":"formato"}`, nada gravado;
    - **limites** (M1): ver "Limites";
+   - **início de código que não está no catálogo** (migration `f`): vira **pendente** (só o código, a data em que apareceu) e a execução é guardada; no máximo **5 pendentes** ao mesmo tempo. Com 5, o início de um sexto código é recusado (`limite`, 429 na função): não grava execução, pendente nem o teto do dia, e soma no contador `estouro:pendente`. Os contadores de limite por apelido, por origem e global já foram somados antes da recusa, como em toda recusa por limite, e ficam. Agente **aposentado** continua aceito e somado, sem alerta. Ver "Catálogo de agentes";
    - **início**: projeto = o da pasta cadastrada (sem diferenciar maiúsculas), `(sem projeto)` ou `(outro)`; o nome da pasta recebida nunca é gravado. Início repetido com os mesmos ids enquanto a execução está rodando: `ignorado`. Início depois do fim (agente retomado): nova linha;
    - **fim**: fecha a execução aberta mais recente com os mesmos ids, agente e apelido (rodando ou já "sem sinal") com o `resultado` recebido, com fim e duração pelo relógio do servidor. Fim sem início casado: `ignorado`, nenhuma linha criada;
    - **falha** (o evento não traz o id da execução): fecha a execução aberta mais recente da mesma sessão, agente e apelido com `falhou` ou `interrompido`. Se não houver aberta, corrige a que fechou como `ok` há até **2 minutos** (o `SubagentStop` e a falha saem em segundo plano e podem chegar em qualquer ordem), mantendo o fim e a duração dela. Fim `ok` que chega depois da falha: `ignorado`. Nada para fechar: `ignorado`. Com dois agentes iguais rodando ao mesmo tempo na mesma sessão, a falha pode cair na execução errada (aceito: os registros não têm prova de autoria);
@@ -132,7 +137,7 @@ Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contr
    - rodando há mais de **3 horas** conta como `sem_sinal` em todas as consultas e é gravado assim no próximo aviso.
    - Aviso aceito grava a hora em `atividade_estado` (sem pessoa; ver "Estado do envio").
 
-Agentes (código = nome no plugin): `product-owner`, `ux-ui`, `arquiteto`, `dev-backend`, `dev-frontend`, `devops`, `qa-revisor`, `seguranca-lgpd`, `go-to-market`, `cientista-de-dados`.
+Código do agente (= nome no plugin, sem o prefixo `time-de-produto:`): desde a migration `f` não há lista no recebimento, só o **formato** `^[a-z][a-z0-9]*(-[a-z0-9]+)*$`, de 2 a 40 caracteres (letras minúsculas sem acento, números e hífen; começa por letra; sem hífen no começo, no fim ou dobrado). Uma regra só: `time_agentes._codigo_valido` no banco e `CODIGO_AGENTE` em `validar.ts`, com o mesmo texto (o teste `validar.test.ts` compara). Os agentes cadastrados estão em `time_agentes/catalogo_agentes.sql`.
 Apelido: letras sem acento, números, `.`, `_`, `-`, até 40, começa com letra ou número, sem espaço. Comparado sem diferença de maiúsculas e sem espaços nas pontas.
 
 **O que não foi possível conferir sem uso real** (documentação do Claude Code consultada em 15/12/2026): se o `SubagentStop` também dispara quando a ferramenta de agente falha, e em que ordem em relação à falha (o banco aceita as duas ordens); se o `session_id` do `SubagentStart` é o mesmo do `PostToolUseFailure` e do `SessionEnd` da sessão principal (a documentação dá a entender que sim); e o que acontece quando a pessoa cancela um agente em andamento (a documentação diz que cancelar **não** dispara o `PostToolUseFailure`; nesse caso a execução fica rodando até o `fim_sessao` ou até virar "sem sinal" em 3 h). O evento `Interrupt` existe, mas não foi usado: ele não diz quais subagentes foram parados, e um subagente em segundo plano pode continuar.
@@ -144,7 +149,7 @@ Por hora: **apelido 60**, **origem 120**, **global 600**. Por dia de São Paulo:
 1. Só leitura, **antes de criar qualquer contador**: o global da hora e, no início, o teto do dia. Acima: recusa, sem criar contador de apelido nem de origem (quem troca de apelido e de origem a cada aviso não enche a tabela).
 2. Depois somam apelido, origem e global, nesta ordem; quem passa de um não conta nos seguintes.
 
-Acima de qualquer um: `{"resultado":"recusado","motivo":"limite"}` (a função responde 429) e um contador `estouro:<tipo>` (`apelido`, `origem`, `global` ou `diario`, sem apelido nem origem) para o alerta. Os números são do tamanho de um time de até 20 pessoas e ficam várias vezes abaixo do que enche o banco dividido com o Lab Dame e o My Notes; recalibrar aqui (`time_agentes._limite`) se o time crescer. Os limites **não** seguram a cota de chamadas do projeto: toda chamada à função conta, inclusive a recusada pela chave. Para isso, o interruptor abaixo e o alerta de cota (N6, com o dono do Lab Dame).
+Acima de qualquer um: `{"resultado":"recusado","motivo":"limite"}` (a função responde 429) e um contador `estouro:<tipo>` (`apelido`, `origem`, `global` ou `diario`, sem apelido nem origem) para o alerta. Depois desses, no início de um código que não está no catálogo, o limite de **5 pendentes** (`estouro:pendente`; migration `f`); dois inícios simultâneos de códigos novos contam um depois do outro (trava de transação), então nunca passam de 5. Os números são do tamanho de um time de até 20 pessoas e ficam várias vezes abaixo do que enche o banco dividido com o Lab Dame e o My Notes; recalibrar aqui (`time_agentes._limite`) se o time crescer. Os limites **não** seguram a cota de chamadas do projeto: toda chamada à função conta, inclusive a recusada pela chave. Para isso, o interruptor abaixo e o alerta de cota (N6, com o dono do Lab Dame).
 
 ### Interruptor e troca da chave
 
@@ -190,6 +195,7 @@ supabase secrets unset TA_AVISO_CONFERIR --project-ref gcdrjkqexfbuenpkvovo
 - A guarda (`time_agentes._guardar_atividade`) apaga as execuções com mais de 90 dias e soma, antes, em `execucoes_mensal` (mês de São Paulo, agente, situação, quantidade, duração). **Total mensal: 24 meses** (decisão do dono, 15/12/2026, B5): fica o mês corrente e os 24 anteriores; o mais velho sai na mesma rotina. Compara datas, então recupera qualquer atraso. Roda sozinha no primeiro aviso de cada dia (`_guarda_do_dia`, marca `guarda` em `contadores`) e em cada recebimento de backlog (`_limpar`).
 - **Estado do envio** (`time_agentes.atividade_estado`, uma linha, sem pessoa): primeiro e último aviso **aceitos**. Gravado pelo recebimento e completado pela guarda com o que ela leva para o total mensal. Por isso `envio.ultimo_aviso_em` e `alertas.dias_sem_aviso` continuam valendo depois de 90 dias sem aviso; são nulos só se nunca chegou aviso. Apagar por apelido não mexe nele.
 - Contadores de limite: 2 dias. Contadores `estouro:*`: 7 dias (o alerta da tela olha 7 dias).
+- Pendente (migration `f`) que ficou sem nenhuma execução (nem no detalhe nem no total mensal) sai na guarda do dia.
 - Opcional, se o projeto tiver o `pg_cron` ligado (não vem na migration: o esquema `cron` é do projeto inteiro):
   ```sql
   select cron.schedule('time_agentes_guarda', '17 3 * * *', 'select time_agentes._guardar_atividade()');
@@ -219,20 +225,25 @@ Todas em `time_agentes_api`, chamadas pela tela com o login da pessoa. Porta: lo
 - `projetos`: cadastrados por nome, depois `(outro)`, por último `(sem projeto)` (`projeto_nome` nulo nesses dois). `nao_concluidas` = falhou + interrompido + sem sinal.
 - `projetos_90_dias`: os projetos com execução nos 90 dias (para o filtro do Registro).
 - `envio`: primeiro e último aviso aceitos de sempre (estado do envio), não só dos 90 dias; nulos só se nunca chegou aviso.
-- `alertas.limite`: estouros dos últimos 7 dias agrupados **só por tipo** (`apelido`, `diario`, `global`, `origem`; `diario` é novo), nunca quem; horários por hora cheia. `alertas.dias_sem_aviso`: dias inteiros desde o último aviso aceito; nulo só se nunca chegou aviso.
+- `alertas.limite`: estouros dos últimos 7 dias agrupados **só por tipo** (`apelido`, `diario`, `global`, `origem`; `diario` é novo; `pendente` desde a migration `f`), nunca quem; horários por hora cheia. `alertas.dias_sem_aviso`: dias inteiros desde o último aviso aceito; nulo só se nunca chegou aviso.
+- **Desde a migration `f`** (contrato do catálogo, 4.1; a resposta é a mesma para o gestor da ferramenta e para o administrador do painel):
+  - `catalogo`: agentes `piloto`, `aprovado` e `aposentado` (sem pendentes), na ordem do fluxo: `{"codigo", "nome", "apoio", "fator" (número ou null), "ativo" (piloto ou aprovado), "ciclo", "dono", "versao"}`. `ciclo`, `dono` e `versao` vêm para uso futuro: nenhuma tela os mostra nesta entrega.
+  - cada linha de `agentes` ganha `estimativa_seg`: `duracao_ok_seg` × fator do papel, arredondado para o segundo; `null` sem fator ou pendente. `duracao_ok_seg` continua.
+  - `estimativa`: `{"segundos": n, "sem_fator": [códigos]}`. `segundos` soma as parcelas sem arredondar e arredonda uma vez. `sem_fator`: códigos sem fator com `duracao_ok_seg > 0` no período (cadastrados na ordem do fluxo, depois pendentes em ordem alfabética); lista vazia quando a soma está completa. A tela não multiplica mais.
+  - `pendentes`: `[{"agente", "apareceu_em", "execucoes"}]`, do que apareceu por último para o mais antigo (no máximo 5). `execucoes` é o total guardado do código (detalhe e total mensal), qualquer que seja o período. Sem apelido, sem projeto.
 
 **`atividade_execucoes(p_dias int default 30, p_agente text, p_projeto text, p_situacoes text[], p_apelido text, p_cursor text, p_limite int default 100)`** (aba Registro)
 - Filtros: período (7/30/90), agente (código), projeto (id, `(outro)` ou `(sem projeto)`), situações (`rodando`, `ok`, `falhou`, `interrompido`, `sem_sinal`; a situação considerada é a efetiva), apelido exato (sem diferença de maiúsculas). `p_limite` 1 a 100 (fora disso, `dados_invalidos`).
 - Resposta sem `p_apelido`: `{"execucoes": [{"agente", "projeto", "projeto_nome", "situacao", "inicio", "fim", "duracao_seg"}], "tem_mais": true, "proximo": "c1a2b", "total": 230, "projetos_90_dias": [...]}`. **As linhas não têm `apelido`** (M2: a regra "sem visão por pessoa" vale no servidor).
 - Resposta com `p_apelido`: as linhas ganham `"apelido"`; **`total` não vem**; a página é **sempre de 100** (`p_limite` menor é ignorado, para não contar de 1 em 1).
-- `projetos_90_dias` (igual ao do resumo) vem **só na primeira página** (sem `p_cursor`), com ou sem apelido: o Registro aberto direto preenche o filtro de projetos sem chamar o resumo.
+- `projetos_90_dias` (igual ao do resumo) vem **só na primeira página** (sem `p_cursor`), com ou sem apelido: o Registro aberto direto preenche o filtro de projetos sem chamar o resumo. Desde a migration `f`, a primeira página traz também `catalogo` (mesma forma do resumo), e `p_agente` é conferido pelo **formato** do código: código no formato que não existe devolve lista vazia.
 - Da mais nova para a mais antiga. `proximo` é opaco: devolver em `p_cursor` para a página seguinte; cursor de linha que já saiu devolve página vazia. Nunca devolve os ids de sessão ou execução.
 - Em `acessos`: dias, agente, projeto, situações; o apelido só como `"apelido": true` e a página só como `"pagina": true`.
 - **Sem exportação nesta versão** (decisão do dono de 15/12/2026).
 
 **`atividade_mensal()`**: `{"meses": [{"mes": "2026-12", "parcial": true, "agente": "arquiteto", "execucoes": 5, "ok": 4, "nao_concluidas": 1, "duracao_seg": 600}]}`. Últimos 12 meses, por agente, do mais recente ao mais antigo; sem projeto nem apelido. Junta o detalhe (90 dias) e `execucoes_mensal`. `ok` e `nao_concluidas` são sempre número (0 quando não há).
 
-**`meus_projetos()`** ganha `ve_atividade` (boolean, para todos os membros) e, só para quem vê a atividade, `atividade_alerta` (boolean: estouro de limite nos 7 dias ou 3 dias ou mais sem aviso).
+**`meus_projetos()`** ganha `ve_atividade` (boolean, para todos os membros) e, só para quem vê a atividade, `atividade_alerta` (boolean: estouro de limite nos 7 dias, 3 dias ou mais sem aviso ou, desde a migration `f`, algum agente pendente).
 
 Administração (só administrador do painel; em `acessos` como as demais):
 - **`adm_atividade_apagar_apelido(p_apelido)`** (a pedido do titular): apaga todas as execuções do apelido (sem diferença de maiúsculas). Responde `{"ok": true}` se apagou alguma, `{"ok": false}` se não havia; nunca a quantidade. Apelido fora do formato: `dados_invalidos`. O apelido não fica em `acessos`. Os totais mensais (sem apelido), o estado do envio e os contadores não mudam. Procedimento: conferir que quem pede é dono do apelido, pedir que **desligue o envio antes** (senão avisos novos chegam logo depois) e só então apagar; registrar a data do atendimento fora do painel.
@@ -241,7 +252,23 @@ Administração (só administrador do painel; em `acessos` como as demais):
 - **`adm_projeto_salvar(..., p_pastas text[] default null)`**: na mesma operação do cadastro. `null` não mexe nas pastas; lista (inclusive vazia) substitui todas as do projeto. Pastas em minúsculas, sem espaços nas pontas, vazias e repetidas ignoradas, até 20, cada uma `^[a-z0-9][a-z0-9._ -]{0,39}$`; fora disso, `dados_invalidos`. Pasta de outro projeto: `{"erro": "pasta_em_outro_projeto", "pasta": "...", "projeto": "<id>"}` e nada é salvo. A versão de 8 parâmetros saiu; chamada por nome (como a tela faz) continua funcionando.
 - `ve_atividade` de cada membro: pelo `adm_membro_incluir(email, ve_atividade, ...)` e lido em `adm_membros()` (já existiam).
 
-**Vitrine** (`vitrine()`, pública): com a atividade ligada, ganha `"atividade": {"agora": [{"agente", "rodando"}], "hoje": [{"agente", "execucoes"}]}`, só números por agente, sem pessoa, projeto nem horário. Desligada: a chave não vem. Manter desligada enquanto houver poucas máquinas enviando (B4).
+**Vitrine** (`vitrine()`, pública; formato da migration `f`, contrato do catálogo, seção 3):
+
+```json
+{"projetos": [],
+ "catalogo": [{"codigo": "product-owner", "nome": "Product Owner", "apoio": "Escreve os requisitos"}],
+ "atividade": {"agora": [{"agente": "arquiteto", "rodando": 1}], "hoje": [{"agente": "product-owner", "execucoes": 3}],
+               "outros": {"rodando": 0, "execucoes": 2},
+               "periodo_30d": {"execucoes": 102, "ok": 95, "falhou": 0, "interrompido": 1, "sem_sinal": 4,
+                               "duracao_seg": 49080, "com_duracao": 96, "estimativa_seg": 1882800, "sem_fator": true},
+               "ordem_30d": ["dev-frontend", "product-owner", "arquiteto"]}}
+```
+
+- `catalogo` (sempre, também com a atividade desligada): agentes ativos (`piloto` e `aprovado`, sem distinção), na ordem do fluxo, só com código, nome e apoio. Nunca fator, dono, versão nem situação.
+- `agora` e `hoje`: em tempo real, só agentes ativos. `outros`: o que pendentes e aposentados rodam agora e rodaram hoje, somado, sem código.
+- `periodo_30d` e `ordem_30d`: lidos da **foto** (abaixo), não recalculados. Com menos de 10 execuções concluídas (`ok`) no período, `duracao_seg` e `estimativa_seg` vêm `null` e `sem_fator` vem `false`; durações arredondadas para o minuto. `ordem_30d` é sempre uma permutação de `catalogo` (sem números). Sem foto, as duas chaves não vêm.
+- O que se publica, em palavras: a vitrine não devolve pessoa, projeto da execução nem horário de execução. De duração, só a soma do time nos últimos 30 dias, que muda no máximo uma vez por hora e só quando pelo menos 3 execuções terminaram com duração desde a última mudança. Nada de duração por execução nem por agente, fator ou código pendente. Mas quem lê `agora` várias vezes consegue deduzir quanto durou uma execução.
+- Desligada: a chave `atividade` não vem. **Manter desligada enquanto houver poucas máquinas enviando (B4)**: com poucas pessoas usando, os números públicos (inclusive quem está rodando agora) ficam fáceis de ligar a quem rodou (parecer de Segurança de 18/12/2026, M1 e R6). Essa é a orientação geral. **Decisão do dono em 18/12/2026: ligada desde esta publicação, com o risco aceito no ADR 0003** (`docs/adr/0003-estimativa-no-banco-e-numeros-publicos-na-hora-cheia.md`). Para voltar atrás: Administração › Projetos e vitrine.
 
 ### Ligar o envio na máquina de uma pessoa
 
@@ -249,6 +276,56 @@ Administração (só administrador do painel; em `acessos` como as demais):
 2. Quem tiver o valor "enviar avisos" desmarcado salvo da 1.4.0 continua desligado: o gancho recebe `false` e respeita. **Não conferido:** se o diálogo da 1.4.0 salvou o padrão antigo (`false`) para quem só confirmou sem mexer; se sim, essas pessoas precisam ligar à mão.
 3. O administrador cadastra as pastas de cada projeto (`adm_projeto_salvar` com `p_pastas`) e liga `ve_atividade` para quem vai ver.
 4. Desligar: desmarcar "enviar avisos" (ou `TIME_DE_AGENTES_PAINEL=off` numa sessão). Pedido de exclusão: `adm_atividade_apagar_apelido`, depois de a pessoa desligar o envio.
+
+## Catálogo de agentes (migration `f`)
+
+Desenho: `docs/design/monitor-horas/contrato.md` (versão 2) e `docs/adr/0001` a `0004`. Aplicável por cima de `a` a `e` (e reaplicável). A lista dos agentes deixa de estar repetida em quatro lugares: a fonte única é o arquivo **`time_agentes/catalogo_agentes.sql`**, mudado por PR, que grava a tabela fechada `time_agentes.agentes`. As páginas e a `ta-aviso` não têm mais lista.
+
+**Cada agente tem:** `codigo` (formato acima), `nome` (até 40 caracteres), `apoio` (linha de apoio, até 60), `fator` (horas de squad humana por hora de execução concluída, maior que 0 e até 1000, com até 2 casas, ou `null` = sem estimativa até o Cientista de dados definir), `ciclo` (`piloto`, `aprovado` ou `aposentado`), `dono` e `versao` (ou `null`).
+
+- **Orientação de tamanho para a TV** (topo do arquivo): nome até **24 caracteres**, sem palavra com mais de 14; linha de apoio até **30 caracteres**. Mais que isso aparece cortado com "…" na TV. É orientação para quem escreve o PR, não regra do banco (que aceita até 40 e 60; uma linha de apoio de hoje tem 32 e continua valendo).
+- **Dono é a ÁREA responsável** (por exemplo "Produto", "Tecnologia"), **nunca o nome de uma pessoa**: o arquivo fica no repositório e no histórico do Git, de onde um nome não se apaga com facilidade. O banco não distingue área de pessoa: quem barra é a revisão do PR.
+- **Versão:** a do agente no plugin, no formato `1.2.3`.
+- **Ciclo:** `piloto` e `aprovado` aparecem nas telas do mesmo jeito (a TV não diz quem é piloto); `aposentado` sai das telas, o histórico continua nos totais e as execuções que ainda chegarem são aceitas e somadas, sem alerta. Qualquer troca entre os três é permitida por PR.
+- **Regras de texto** de nome, apoio e dono (o banco recusa a lista inteira): sem espaço nas pontas, sem dois espaços seguidos, sem quebra de linha, tabulação ou outro caractere de controle, sem caractere invisível ou de direção de texto, nada acima de U+FFFF. Sinais como `<`, `>` e `&` passam (as páginas escrevem tudo como texto).
+- Dono, versão e ciclo **nunca** saem na vitrine pública; a gestão os recebe para uso futuro, mas nenhuma tela os mostra nesta entrega.
+
+**Como aplicar o arquivo:** depois do merge do PR, abrir `time_agentes/catalogo_agentes.sql` no repositório, copiar o conteúdo inteiro para o SQL Editor do Supabase (papel `postgres`) e rodar. A função `time_agentes._catalogo_gravar` (só o papel `postgres` chama; sem `security definer`) confere a lista inteira e:
+
+- falha **sem gravar nada** se a lista estiver vazia; se faltar ou sobrar campo em algum item (os sete são obrigatórios; o antigo `ativo` não existe mais); com código repetido ou fora do formato; com nome, apoio ou dono fora da regra de texto; com versão fora do formato; com ciclo ausente ou diferente de `piloto`, `aprovado` e `aposentado`; com fator fora da regra; ou se um agente que já está no banco tiver sumido da lista (para tirar das telas, use `"ciclo": "aposentado"`);
+- dando certo, deixa a tabela igual à lista (a ordem da lista é a ordem do fluxo) e responde `{"itens": n, "resumo": "<SHA-256 da lista>"}`. Cada aplicação fica registrada em `time_agentes.catalogo_aplicacoes` (data, quantidade, resumo; só inclusão). Aplicar o mesmo arquivo de novo não muda nada e dá o mesmo resumo (bloco 10a da conferência).
+- Não mexe nos números públicos de 30 dias: eles entram na próxima foto (abaixo).
+
+**Incluir um agente novo** (ADR 0001):
+
+1. Conferir na gestão (aba Fluxo, faixa "Agente ainda não cadastrado") ou no bloco 10c da conferência se o código já aparece como **pendente**, quando apareceu e quantas execuções tem. **Se o histórico não bater com o lançamento do agente** (data anterior ao lançamento, quantidade que ninguém explica), **descartar o pendente primeiro** (abaixo): senão as execuções de antes passam a contar para o agente novo, inclusive na TV e na estimativa.
+2. PR que acrescenta o item no arquivo, na posição do fluxo, com `ciclo` (normalmente `piloto` no começo), `dono` (a área), `versao` e `fator` (`null` até o Cientista de dados definir).
+3. Depois do merge, aplicar o arquivo no SQL Editor. Nada a publicar: as duas telas mostram o agente na leitura seguinte. As execuções guardadas como pendente passam para o nome dele.
+
+**Mudar fator, nome, apoio, dono, versão ou ciclo:** o mesmo caminho (PR no arquivo, aplicar). Trocar o fator recalcula a estimativa dos 30 dias inteiros: na gestão na hora, na TV na próxima foto.
+
+**Descartar um pendente** (código que foi engano, ou histórico que não deve contar), no SQL Editor:
+
+```sql
+select time_agentes._pendente_descartar('codigo-do-pendente');
+```
+
+Responde `true` e apaga as execuções guardadas daquele código (detalhe e total mensal) e o pendente, numa transação só. Responde `false` e não apaga nada se o código não for pendente (agente cadastrado, aposentado ou inexistente). Se um início do mesmo código chegar exatamente durante o descarte, o banco desfaz aquele aviso inteiro e a `ta-aviso` responde erro (provado pelo QA com duas sessões ao mesmo tempo, em prova manual, sem teste automatizado: o início esperou o descarte e foi desfeito pela chave estrangeira; evidência em `docs/design/monitor-horas/parecer-qa.md`, "O que eu rodei e o resultado"): perde-se essa execução, de um código que acabou de ser descartado. Sem tela para isso.
+
+**Pendentes:** código no formato que chega num `inicio` e não está no catálogo (por exemplo `qa`, engano comum de `qa-revisor`, ou um agente novo antes do PR). Fica guardado, entra nas somas (`outros` e `periodo_30d` na TV, totais e cartão "Ainda não cadastrado" na gestão), nunca aparece com código na vitrine. Máximo de 5 ao mesmo tempo; o sexto código é recusado e conta em `estouro:pendente` (alerta na gestão). `fim` e `falha` nunca criam pendente. Pendente sem nenhuma execução sai na guarda do dia.
+
+**Estimativa:** calculada no banco (`atividade_resumo.estimativa` e `estimativa_seg` por agente): duração das execuções concluídas (`ok`) × fator do papel; papel sem fator e pendente ficam fora da soma e aparecem em `estimativa.sem_fator`.
+
+**Foto dos números públicos** (`time_agentes.vitrine_foto`, uma linha; ADR 0003): os números de 30 dias e a ordem de uso da TV vêm de uma foto, para que a diferença entre duas horas não revele a duração e o resultado de uma execução isolada.
+
+- `time_agentes._foto_avancar()` confere uma vez por hora cheia: grava a foto nova (situação de cada execução **como era no início da hora**) se não havia foto ou se pelo menos **3 execuções terminaram com duração** (`ok`, `falhou`, `interrompido`) desde a foto anterior. Com menos, a anterior fica e as mudanças se acumulam. Execução que vira "sem sinal" não conta (não tem duração; regra mudada em 18/12/2026 pelo R1 do parecer do QA): entra na próxima foto que avançar.
+- Quem chama: cada aviso recebido (`receber_aviso`), a abertura da gestão e cada recebimento de backlog (`_limpar`) e a própria migration (primeira foto). **A vitrine nunca avança a foto** (só lê).
+- Sem agendador, a foto avança no primeiro aviso (ou abertura da gestão) depois da hora cheia, não no minuto zero; em horas paradas pode ficar dias igual. A TV pode ficar mais de uma hora atrás da gestão, que calcula até agora. Exclusão por apelido, troca de fator, aplicação do catálogo e descarte de pendente só aparecem na TV na foto seguinte.
+- Opcional, se o projeto tiver o `pg_cron` ligado (não vem na migration; conferir no bloco 8e da conferência e o preço antes de ligar), ao lado do agendamento opcional da guarda:
+  ```sql
+  select cron.schedule('time_agentes_foto', '2 * * * *', 'select time_agentes._foto_avancar()');
+  ```
+- Estado da foto: bloco 10d da conferência (`corte`, `conferido_ate`, `gravada_em`; nunca publicados).
 
 ## Regra para migrations futuras nestes schemas
 
@@ -279,3 +356,4 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
     (por exemplo `openssl rand -base64 36` para cada um; os dois diferentes). Depois publicar a função **pelo nome**: `supabase functions deploy ta-aviso` (o `config.toml` já traz `verify_jwt = false` para ela). Sem os segredos, a função responde `erro` e não grava nada.
 12. Conferir a origem com chamada real (seção "Conferir a origem"; feito em 16/12/2026), ligando `TA_AVISO_CONFERIR=sim` só durante a conferência.
 13. Opcional: agendar a guarda de 90 dias no `pg_cron` (ver "Guarda e estado do envio").
+14. Catálogo de agentes (migration `f`), nesta ordem (contrato do catálogo, 6.3): rodar o bloco 9 de `time_agentes/conferir_labdame.sql` e conferir o esperado; aplicar `supabase/migrations/20261215f_time_agentes_catalogo.sql` no SQL Editor; aplicar `time_agentes/catalogo_agentes.sql`; rodar o bloco 10; só então publicar a `ta-aviso` (`supabase functions deploy ta-aviso`). Até a `ta-aviso` nova ser publicada, código fora dos dez continua recusado na função, como antes. O PR das páginas vem depois.

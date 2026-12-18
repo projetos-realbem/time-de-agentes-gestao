@@ -130,7 +130,7 @@ test('tipos: fim com resultado, falha e fim_sessao aceitos com a lista deles; fo
     { tipo: 'falha', ...base },                               // falha sem resultado
     { tipo: 'falha', ...base, resultado: 'falhou', execucao: ID2 },
     { tipo: 'falha', ...base, resultado: 'falhou', pasta: 'ZZPastaSecreta' },
-    { tipo: 'falha', ...base, agente: 'general-purpose', resultado: 'falhou' },
+    { tipo: 'falha', ...base, agente: 'time-de-produto:arquiteto', resultado: 'falhou' },   // fora do formato
     { tipo: 'fim_sessao', ...base },                          // fim_sessao com agente
     { tipo: 'fim_sessao', apelido: 'ZZApelido', versao: '1.4.0', sessao: ID1, motivo: 'ZZMOTIVO' },
     { tipo: 'fim_sessao', apelido: 'ZZApelido', versao: '1.4.0' },
@@ -244,7 +244,9 @@ test('método, tamanho e formato: recusa sem chamar o banco', async () => {
     valido({ pedido: 'ZZPEDIDO' }),                         // campo a mais (texto do pedido)
     valido({ resposta: 'ZZRESPOSTA' }),                     // campo a mais (resposta do agente)
     (({ pasta: _p, ...r }) => r)(valido()),                 // campo a menos
-    valido({ agente: 'general-purpose' }), valido({ agente: 'qa' }), valido({ agente: 'time-de-produto:arquiteto' }),
+    // fora do formato (o código não é conferido por lista desde a migration f)
+    valido({ agente: 'General-Purpose' }), valido({ agente: 'QA' }), valido({ agente: 'time-de-produto:arquiteto' }),
+    valido({ agente: 'arquiteto\n' }), valido({ agente: 'a' }), valido({ agente: 'dev--backend' }),
     valido({ tipo: 'rodando' }), valido({ apelido: 'alguem@example.com' }), valido({ apelido: 'ZZ João' }),
     valido({ apelido: '=1+1' }), valido({ versao: 1 }), valido({ sessao: 'agent-abc' }), valido({ execucao: ID1.toUpperCase() }),
     valido({ pasta: '/Users/usuario/projeto' }), valido({ pasta: 'C:\\Users\\usuario' }), valido({ pasta: 'Relatório' }),
@@ -256,6 +258,25 @@ test('método, tamanho e formato: recusa sem chamar o banco', async () => {
     assert.deepEqual(await r.json(), { resultado: 'recusado', motivo: 'formato' })
   }
   assert.equal(chamadasBanco.length, antes)
+})
+
+test('código no formato que não está no catálogo (qa, general-purpose, agente novo) vai ao banco, que decide (pendente)', async () => {
+  for (const agente of ['qa', 'general-purpose', 'zz-agente-novo']) {
+    const r = await chamar(valido({ agente }))
+    assert.equal(r.status, 200, agente)
+    assert.equal((chamadasBanco.at(-1)!.body.p_aviso as Record<string, string>).agente, agente)
+  }
+})
+
+test('limite de pendentes no banco (recusado/limite) sai como 429, igual aos outros limites; sem dizer qual', async () => {
+  respostaBanco = { resultado: 'recusado', motivo: 'limite' }
+  try {
+    const r = await chamar(valido({ agente: 'zz-sexto-codigo' }))
+    assert.equal(r.status, 429)
+    assert.deepEqual(await r.json(), { resultado: 'recusado', motivo: 'limite' })
+  } finally {
+    respostaBanco = { resultado: 'aceito' }
+  }
 })
 
 test('pastas aceitas: nome simples, com espaço, "(sem projeto)" e "(outro)"', async () => {

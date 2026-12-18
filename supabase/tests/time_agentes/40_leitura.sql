@@ -134,7 +134,8 @@ insert into _chk(teste, obtido, esperado) values
   (select concat_ws('/', p->'numeros'->>'abertos', p->'numeros'->>'prioridade_1', p->'numeros'->>'concluidos')
      from _v, jsonb_array_elements(v->'projetos') p), '3/1/1'),
  ('vitrine: sem descrição, origem, passos, nem qualquer sinal de segurança',
-  (select (v::text ~ 'descricao|origem|passos|ZZNORMAL|BL-010|BL-020|BL-022|BL-030|BL-041|seguranca|egurança|Riscos')::text from _v), 'false'),
+  -- sem o catálogo de agentes (migration f), que tem o papel "Segurança/LGPD" e não fala de itens
+  (select ((v - 'catalogo')::text ~ 'descricao|origem|passos|ZZNORMAL|BL-010|BL-020|BL-022|BL-030|BL-041|seguranca|egurança|Riscos')::text from _v), 'false'),
  ('vitrine: cada item só com id, grupo, título, prioridade, prazo e situação',
   (select string_agg(distinct k, ',' order by k) from _v, jsonb_array_elements(v->'projetos') p,
           jsonb_array_elements(p->'itens') i, jsonb_object_keys(i) k), 'grupo,prazo,prioridade,situacao,titulo');

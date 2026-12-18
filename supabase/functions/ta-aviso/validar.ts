@@ -1,11 +1,21 @@
 // Time de agentes, fase 2: conferências da função ta-aviso, sem rede e sem Deno
 // (testadas com node --test). O banco confere tudo de novo (receber_aviso).
 
-/** Códigos dos agentes do plugin time-de-produto (nome no frontmatter, sem o prefixo). */
-export const AGENTES = new Set([
-  'product-owner', 'ux-ui', 'arquiteto', 'dev-backend', 'dev-frontend', 'devops',
-  'qa-revisor', 'seguranca-lgpd', 'go-to-market', 'cientista-de-dados',
-])
+/**
+ * Formato do código do agente (contrato do catálogo, 2.2; O4 do parecer de Segurança).
+ * Não há lista: código no formato que não está no catálogo vira "pendente" no banco.
+ * O texto desta expressão é o MESMO de time_agentes._codigo_valido, na migration
+ * 20261215f_time_agentes_catalogo.sql; o teste validar.test.ts compara os dois.
+ */
+export const CODIGO_AGENTE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
+export const CODIGO_MIN = 2
+export const CODIGO_MAX = 40
+
+/** Código no formato: tamanho (2 a 40) conferido antes da expressão, como no banco. */
+export function codigoValido(c: unknown): boolean {
+  // fora do ASCII a expressão já recusa, então o tamanho em unidades UTF-16 é o tamanho em caracteres
+  return typeof c === 'string' && c.length >= CODIGO_MIN && c.length <= CODIGO_MAX && CODIGO_AGENTE.test(c)
+}
 
 /**
  * Lista fechada por tipo: exatamente estes campos, todos texto.
@@ -43,7 +53,7 @@ export function validarAviso(dado: unknown): Aviso | null {
   if (chaves.length !== campos.length || !campos.every((c) => Object.hasOwn(o, c) && typeof o[c] === 'string')) return null
   const a: Aviso = Object.fromEntries(campos.map((c) => [c, o[c] as string]))
   if (!APELIDO.test(a.apelido) || !VERSAO.test(a.versao) || !ID.test(a.sessao)) return null
-  if (tipo !== 'fim_sessao' && !AGENTES.has(a.agente)) return null
+  if (tipo !== 'fim_sessao' && !codigoValido(a.agente)) return null
   if ((tipo === 'inicio' || tipo === 'fim') && (!ID.test(a.execucao) || !PASTA.test(a.pasta))) return null
   if (tipo === 'fim' && !['ok', 'falhou', 'interrompido'].includes(a.resultado)) return null
   if (tipo === 'falha' && !['falhou', 'interrompido'].includes(a.resultado)) return null

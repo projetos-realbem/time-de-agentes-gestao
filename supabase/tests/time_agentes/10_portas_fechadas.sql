@@ -56,6 +56,39 @@ insert into _chk(teste, obtido, esperado) values
  ('toda função da janela é SECURITY DEFINER',
   (select count(*)::text from pg_proc p where p.pronamespace = 'time_agentes_api'::regnamespace and not p.prosecdef), '0');
 
+-- ---------- catálogo (migration f; contrato 8) ----------
+insert into _chk(teste, obtido, esperado) values
+ ('tabelas novas do catálogo existem no schema fechado, com RLS, sem policy e sem permissão para a API',
+  (select string_agg(c.relname || ':' || c.relrowsecurity
+                     || ':' || (select count(*) from pg_policies x where x.schemaname = 'time_agentes' and x.tablename = c.relname)
+                     || ':' || (select count(*) from aclexplode(coalesce(c.relacl, acldefault('r', c.relowner))) a
+                                 where a.grantee in (0, 'anon'::regrole, 'authenticated'::regrole, 'service_role'::regrole)),
+                     ',' order by c.relname)
+     from pg_class c where c.relnamespace = 'time_agentes'::regnamespace
+      and c.relname in ('agentes', 'vitrine_foto', 'catalogo_aplicacoes')),
+  'agentes:true:0:0,catalogo_aplicacoes:true:0:0,vitrine_foto:true:0:0'),
+ ('funções internas do catálogo: ninguém da API executa (anon, authenticated, service_role)',
+  (select string_agg(f || ':' || has_function_privilege('anon', f, 'execute') || has_function_privilege('authenticated', f, 'execute')
+                     || has_function_privilege('service_role', f, 'execute'), ',' order by f)
+     from unnest(array['time_agentes._catalogo_gravar(jsonb)', 'time_agentes._pendente_descartar(text)',
+                       'time_agentes._foto_avancar(timestamptz)', 'time_agentes._codigo_valido(text)',
+                       'time_agentes._texto_catalogo_valido(text,integer)']) f),
+  'time_agentes._catalogo_gravar(jsonb):falsefalsefalse,time_agentes._codigo_valido(text):falsefalsefalse,'
+  || 'time_agentes._foto_avancar(timestamptz):falsefalsefalse,'
+  || 'time_agentes._pendente_descartar(text):falsefalsefalse,time_agentes._texto_catalogo_valido(text,integer):falsefalsefalse'),
+ ('_catalogo_gravar e _pendente_descartar SEM security definer (só o papel postgres, no SQL Editor; R2)',
+  (select string_agg(p.proname || ':' || p.prosecdef, ',' order by p.proname) from pg_proc p
+    where p.pronamespace = 'time_agentes'::regnamespace and p.proname in ('_catalogo_gravar', '_pendente_descartar')),
+  '_catalogo_gravar:false,_pendente_descartar:false'),
+ ('a lista fixa time_agentes._agentes() não existe mais',
+  (select count(*)::text from pg_proc p where p.pronamespace = 'time_agentes'::regnamespace and p.proname = '_agentes'), '0'),
+ ('vitrine() continua stable (só lê; nunca avança a foto)',
+  (select provolatile::text from pg_proc where oid = 'time_agentes_api.vitrine()'::regprocedure), 's'),
+ ('_codigo_valido e _texto_catalogo_valido imutáveis',
+  (select string_agg(proname || ':' || provolatile::text, ',' order by proname) from pg_proc
+    where pronamespace = 'time_agentes'::regnamespace and proname in ('_codigo_valido', '_texto_catalogo_valido')),
+  '_codigo_valido:i,_texto_catalogo_valido:i');
+
 -- ---------- função nova (N2) ----------
 -- O Postgres dá EXECUTE a PUBLIC em toda função nova, e "alter default
 -- privileges in schema" não tira esse padrão global. A regra do projeto é
@@ -137,7 +170,20 @@ insert into _internas values
  ('_projeto_nome', 'select time_agentes._projeto_nome(''proj-a'')::text'),
  ('_envio', 'select time_agentes._envio()::text'),
  ('_projetos_90_dias', 'select time_agentes._projetos_90_dias()::text'),
- ('_dia_sp', 'select time_agentes._dia_sp()::text');
+ ('_dia_sp', 'select time_agentes._dia_sp()::text'),
+ -- migration f
+ ('_catalogo_gravar', 'select time_agentes._catalogo_gravar(''[]'')::text'),
+ ('_pendente_descartar', 'select time_agentes._pendente_descartar(''qa'')::text'),
+ ('_foto_avancar', 'select time_agentes._foto_avancar()::text'),
+ ('_codigo_valido', 'select time_agentes._codigo_valido(''qa'')::text'),
+ ('_texto_catalogo_valido', 'select time_agentes._texto_catalogo_valido(''x'', 10)::text'),
+ ('_agente_ativo', 'select time_agentes._agente_ativo(''piloto'')::text'),
+ ('_foto_periodo', 'select time_agentes._foto_periodo(now())::text'),
+ ('_foto_ordem', 'select time_agentes._foto_ordem(now())::text'),
+ ('_vitrine_catalogo', 'select time_agentes._vitrine_catalogo()::text'),
+ ('_vitrine_ordem', 'select time_agentes._vitrine_ordem(''[]'')::text'),
+ ('_catalogo_gestao', 'select time_agentes._catalogo_gestao()::text'),
+ ('_pendentes', 'select time_agentes._pendentes()::text');
 grant select on _tabelas, _chamadas, _internas to public;
 
 -- ---------- anon (chave pública, sem login) ----------

@@ -1,0 +1,814 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup · Monitor com os números dos últimos 30 dias</title>
+<!-- Protótipo estático de referência (docs/design/monitor-horas/proposta.md). Não é código do produto.
+     Dados fictícios. Tokens e medidas copiados de docs/monitor.css (tema escuro). Escala fiel a 1920×1080:
+     1u = 1% da altura da tela. -->
+<style>
+:root{
+  --m-fundo:#0F1114;--m-cartao:#16181C;--m-borda:#2A2E35;
+  --m-texto:#E8EAED;--m-texto-2:#AEB4BD;--m-texto-3:#8A919B;
+  --m-run:#5FD4D9;--m-run-bg:#123033;--m-run-texto:#0A1F21;--m-run-nome:#FFFFFF;
+  --m-aviso:#F2C94C;--m-aviso-bg:#2E2614;--m-marca:#A5A5F5;
+  --fonte:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --novo:#FF7AD9;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#07080A;color:var(--m-texto);font-family:var(--fonte)}
+.doc{max-width:1968px;margin:0 auto;padding:24px}
+.doc>h1{font-size:26px;margin:0 0 6px;color:var(--m-marca)}
+.doc>p,.nota p,.nota li{font-size:15px;line-height:1.5;color:var(--m-texto-2);max-width:1200px}
+.nota{border:1px solid var(--m-aviso);background:var(--m-aviso-bg);border-radius:8px;padding:12px 16px;margin:16px 0 28px}
+.nota strong{color:var(--m-aviso)}
+.nota ul{margin:6px 0 0;padding-left:20px}
+.nota b,.doc>p b{color:var(--m-texto)}
+.rotulo-op{display:flex;gap:12px;align-items:baseline;margin:56px 0 10px}
+.rotulo-op h2{margin:0;font-size:24px}
+.rotulo-op .tag{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;padding:3px 8px;border-radius:4px}
+.tag.rec{background:var(--m-run);color:var(--m-run-texto)}
+.tag.alt{border:1px solid var(--m-texto-3);color:var(--m-texto-2)}
+.legenda{font-size:14px;line-height:1.5;color:var(--m-texto-2);margin:10px 0 0;max-width:1300px}
+.legenda li{margin:2px 0}
+.legenda b{color:var(--m-texto)}
+.chave-novo{display:inline-block;width:22px;height:12px;border:2px dashed var(--novo);vertical-align:middle;margin-right:4px}
+
+/* ---------- moldura 16:9 ---------- */
+.moldura{--w:min(1920px,calc(100vw - 48px));width:var(--w);height:calc(var(--w) * 9 / 16);border:1px solid #333}
+.tela{--u:calc(var(--w) * 9 / 1600);width:100%;height:100%;overflow:hidden;display:grid;
+  grid-template-rows:calc(var(--u)*8) minmax(0,1fr) calc(var(--u)*24) calc(var(--u)*3);
+  row-gap:calc(var(--u)*1.4);padding:calc(var(--u)*1.6) calc(var(--u)*2.4) calc(var(--u)*1);
+  background:var(--m-fundo);font-variant-numeric:tabular-nums}
+
+.topo{display:flex;align-items:center;gap:calc(var(--u)*2);border-bottom:calc(var(--u)*.15) solid var(--m-borda);min-width:0}
+.logo{height:calc(var(--u)*4.2);width:calc(var(--u)*18);flex:none;display:flex;align-items:center;justify-content:center;
+  border:calc(var(--u)*.15) dashed var(--m-texto-3);border-radius:calc(var(--u)*.6);color:var(--m-texto-3);font-size:calc(var(--u)*1.6)}
+.topo h1{margin:0;font-size:calc(var(--u)*4);font-weight:650;color:var(--m-marca);letter-spacing:-.01em;white-space:nowrap}
+.topo .sub{font-size:calc(var(--u)*2.2);color:var(--m-texto-3);white-space:nowrap}
+.quando{margin-left:auto;text-align:right;font-size:calc(var(--u)*2.4);line-height:1.2}
+.quando .data{color:var(--m-texto-2);font-weight:500}
+.quando .situ{color:var(--m-texto-3)}
+.btn-cheia{height:calc(var(--u)*4.4);padding:0 calc(var(--u)*1.6);font-size:calc(var(--u)*1.8);display:flex;align-items:center;
+  color:var(--m-texto-2);border:calc(var(--u)*.15) solid var(--m-borda);border-radius:calc(var(--u)*.6);flex:none}
+
+.area-agentes{display:grid;grid-template-rows:minmax(0,1fr);min-height:0}
+.grade{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));
+  grid-template-rows:repeat(2,minmax(0,1fr));gap:calc(var(--u)*1.6);min-height:0}
+.ag{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:calc(var(--u)*1.4) calc(var(--u)*1.8) calc(var(--u)*1.2);
+  background:var(--m-cartao);border:calc(var(--u)*.15) solid var(--m-borda);border-radius:calc(var(--u)*1.2);color:var(--m-texto-2)}
+.ag .nome{display:flex;gap:calc(var(--u)*.8);align-items:baseline;min-height:calc(var(--u)*3.4*1.1*2)}
+.ag .ord{font-size:calc(var(--u)*1.9);color:var(--m-texto-3);font-weight:600;min-width:1.4em}
+.ag .nm{font-size:calc(var(--u)*3.4);font-weight:600;line-height:1.1;overflow-wrap:break-word;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ag .apoio{font-size:calc(var(--u)*1.9);line-height:1.4;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:calc(var(--u)*.3) 0 0}
+.ag .sit{margin-top:calc(var(--u)*.8);min-height:calc(var(--u)*4);display:flex;align-items:center}
+.ag .parado{font-size:calc(var(--u)*2.8);font-weight:500;color:var(--m-texto-3)}
+.selo-run{display:inline-flex;align-items:center;gap:.35em;padding:calc(var(--u)*.45) calc(var(--u)*1.1);border-radius:calc(var(--u)*.6);
+  background:var(--m-run);color:var(--m-run-texto);font-size:calc(var(--u)*3.2);font-weight:800;letter-spacing:.06em;line-height:1.1;white-space:nowrap}
+.ag .num{margin-top:auto;display:flex;align-items:baseline;gap:calc(var(--u)*.8)}
+.ag .n{font-size:calc(var(--u)*9);font-weight:700;line-height:1}
+.ag .hoje{font-size:calc(var(--u)*1.9);color:var(--m-texto-3)}
+.ag.zero .n{color:var(--m-texto-3)}
+.ag.run{background:var(--m-run-bg);border:calc(var(--u)*.5) solid var(--m-run);color:var(--m-run-nome);padding:calc(var(--u)*1.05) calc(var(--u)*1.45) calc(var(--u)*.85)}
+.ag.run .apoio,.ag.run .hoje,.ag.run .ord{color:var(--m-run-nome);opacity:.85}
+
+.totais{display:grid;grid-template-columns:2fr 3fr;column-gap:calc(var(--u)*2.4);border-top:calc(var(--u)*.15) solid var(--m-borda);padding-top:calc(var(--u)*1.2);min-height:0}
+.grupo{display:flex;flex-direction:column;min-width:0}
+.grupo+.grupo{border-left:calc(var(--u)*.15) solid var(--m-borda);padding-left:calc(var(--u)*2.4)}
+.grupo h2{margin:0 0 calc(var(--u)*.6);font-size:calc(var(--u)*2.2);font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grupo dl{margin:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:calc(var(--u)*1.6);flex:1;min-height:0}
+.tot{display:flex;flex-direction:column;min-width:0}
+.tot dt{font-size:calc(var(--u)*2.6);line-height:1.2;font-weight:600;color:var(--m-texto-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tot dd{margin:0;display:flex;flex-direction:column;min-width:0}
+.tot .v{font-size:calc(var(--u)*10);font-weight:700;line-height:1.02;color:var(--m-texto);white-space:nowrap}
+.tot .v .de{font-size:.5em;font-weight:600;white-space:pre}
+.tot .c{font-size:calc(var(--u)*1.9);line-height:1.2;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.copia{margin:calc(var(--u)*.4) 0 0;font-size:calc(var(--u)*1.6);color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rodape{display:flex;gap:calc(var(--u)*2);align-items:center;font-size:calc(var(--u)*1.6);color:var(--m-texto-3);white-space:nowrap;overflow:hidden;min-width:0}
+.rodape .dir{margin-left:auto}
+.rodape span{overflow:hidden;text-overflow:ellipsis}
+
+/* marca do que é novo (só no mockup) */
+.novo{outline:calc(var(--u)*.25) dashed var(--novo);outline-offset:calc(var(--u)*.35)}
+
+/* ===== faixa "Últimos 30 dias" (A e C) ===== */
+.trinta{display:grid;grid-template-columns:calc(var(--u)*8) minmax(0,1fr);column-gap:calc(var(--u)*1.6);align-items:start;
+  border-top:calc(var(--u)*.15) solid var(--m-borda);padding-top:calc(var(--u)*.7);min-height:0}
+.trinta .per{margin:0;display:flex;flex-direction:column;font-size:calc(var(--u)*1.7);line-height:1.2;font-weight:700;letter-spacing:.06em;
+  text-transform:uppercase;color:var(--m-texto-3);padding-top:calc(var(--u)*.2)}
+.trinta dl{margin:0;display:grid;grid-template-columns:.85fr 1fr 1.45fr 1.15fr 1.15fr;column-gap:calc(var(--u)*1.6);min-width:0}
+.mi{min-width:0;display:flex;flex-direction:column}
+.mi+.mi{border-left:calc(var(--u)*.15) solid var(--m-borda);padding-left:calc(var(--u)*1.6)}
+.mi dt{font-size:calc(var(--u)*1.7);line-height:1.2;font-weight:600;color:var(--m-texto-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mi dd{margin:0;display:flex;flex-direction:column;min-width:0}
+.mi .v{font-size:calc(var(--u)*3.2);line-height:1.05;font-weight:700;color:var(--m-texto);white-space:nowrap}
+.mi .v.zero,.mi .v.sem{color:var(--m-texto-3)}
+.mi .c{font-size:calc(var(--u)*1.6);line-height:1.2;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trinta.antigo .v{color:var(--m-texto-3)}
+
+/* ===== OPÇÃO A (escolhida, v2: cinco blocos separados) ===== */
+.opA{grid-template-rows:calc(var(--u)*6.5) minmax(0,1fr) calc(var(--u)*21) calc(var(--u)*9.8) calc(var(--u)*3);row-gap:calc(var(--u)*1.2)}
+.opA .ag .sit{margin-top:calc(var(--u)*.6);min-height:calc(var(--u)*3.6)}
+.opA .ag .n{font-size:calc(var(--u)*7)}
+.blocos{display:grid;grid-template-columns:calc(var(--u)*7) minmax(0,1fr);column-gap:calc(var(--u)*1.6);align-items:stretch;min-height:0}
+.blocos .per{margin:0;align-self:center;display:flex;flex-direction:column;font-size:calc(var(--u)*1.7);line-height:1.25;font-weight:700;
+  letter-spacing:.06em;text-transform:uppercase;color:var(--m-texto-3)}
+.blocos dl{margin:0;display:grid;grid-template-columns:.8fr .95fr 1.4fr 1.2fr 1.25fr;column-gap:calc(var(--u)*1.6);min-width:0;min-height:0}
+.bl,.blocos .mi{min-width:0;display:flex;flex-direction:column;background:var(--m-cartao);border:calc(var(--u)*.15) solid var(--m-borda);
+  border-radius:calc(var(--u)*1);padding:calc(var(--u)*.9) calc(var(--u)*1.6) calc(var(--u)*.8)}
+.bl dt{font-size:calc(var(--u)*1.7);line-height:1.2;font-weight:600;color:var(--m-texto-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bl dd,.blocos .mi dd{margin:calc(var(--u)*.3) 0 0;display:flex;flex-direction:column;min-width:0}
+.bl .v{font-size:calc(var(--u)*3.2);line-height:1.05;font-weight:700;color:var(--m-texto);white-space:nowrap}
+.bl .v.zero,.bl .v.sem,.blocos.antigo .v,.blocos .mi .v.zero,.blocos .mi .v.sem{color:var(--m-texto-3)}
+.bl .c{font-size:calc(var(--u)*1.6);line-height:1.2;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.faixa-solta .blocos{height:calc(var(--u)*9.8)}
+.cmp{display:grid;gap:10px;margin-top:8px}
+.cmp h4{margin:0;font-size:15px;color:var(--m-texto-2);font-weight:600}
+/* grade com 11 a 15 agentes: 5 colunas × 3 fileiras, cartão compacto (sem linha de apoio; situação e número na mesma linha) */
+.grade.f3{grid-template-rows:repeat(3,minmax(0,1fr))}
+.f3 .ag{padding:calc(var(--u)*1) calc(var(--u)*1.6) calc(var(--u)*.8)}
+.f3 .ag.run{padding:calc(var(--u)*.65) calc(var(--u)*1.25) calc(var(--u)*.45)}
+.f3 .ag .nome{min-height:calc(var(--u)*2.6*1.1*2)}
+.f3 .ag .nm{font-size:calc(var(--u)*2.6)}
+.f3 .ag .ord{font-size:calc(var(--u)*1.7)}
+.f3 .ag .apoio{display:none}
+.f3 .ag .linha{margin-top:auto;display:flex;align-items:center;justify-content:space-between;gap:calc(var(--u)*1)}
+.f3 .ag .sit{margin:0;min-height:0}
+.f3 .ag .parado{font-size:calc(var(--u)*2.3)}
+.f3 .selo-run{font-size:calc(var(--u)*2.5);padding:calc(var(--u)*.35) calc(var(--u)*.9)}
+.f3 .ag .num{margin:0;flex:none}
+.f3 .ag .n{font-size:calc(var(--u)*5)}
+.f3 .ag .hoje{font-size:calc(var(--u)*1.7)}
+.ag.entrou{position:relative;outline:calc(var(--u)*.25) dashed var(--novo);outline-offset:calc(var(--u)*-.6)}
+.ag.entrou::after{content:"entrou às 15:12 (mockup)";position:absolute;top:calc(var(--u)*.9);right:calc(var(--u)*1);font-size:calc(var(--u)*1.4);font-weight:700;
+  background:var(--novo);color:#1a0016;padding:0 calc(var(--u)*.6);border-radius:calc(var(--u)*.4)}
+.fora{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0 0;font-size:13px;color:var(--m-texto-3)}
+.fora span{color:var(--m-texto-2);border:1px dashed var(--m-texto-3);border-radius:4px;padding:2px 8px}
+.ag.exemplo{outline:calc(var(--u)*.25) dashed var(--novo);outline-offset:calc(var(--u)*-.6)}
+.opA .grupo h2,.opC .grupo h2{font-size:calc(var(--u)*2);margin-bottom:calc(var(--u)*.4)}
+.opA .tot .v,.opC .tot .v{font-size:calc(var(--u)*8.5)}
+
+/* ===== OPÇÃO B ===== */
+.opB .area-agentes{grid-template-columns:minmax(0,1fr) calc(var(--u)*36);column-gap:calc(var(--u)*1.6)}
+.lateral{display:flex;flex-direction:column;min-height:0;background:var(--m-cartao);border:calc(var(--u)*.15) solid var(--m-borda);
+  border-radius:calc(var(--u)*1.2);padding:calc(var(--u)*1.2) calc(var(--u)*1.8)}
+.lateral h2{margin:0 0 calc(var(--u)*.6);font-size:calc(var(--u)*2.2);font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--m-texto-3)}
+.lateral dl{margin:0;display:grid;grid-template-rows:repeat(5,minmax(0,1fr));flex:1;min-height:0}
+.lateral .li{display:flex;flex-direction:column;justify-content:center;min-height:0;border-top:calc(var(--u)*.15) solid var(--m-borda)}
+.lateral dt{font-size:calc(var(--u)*1.9);line-height:1.2;font-weight:600;color:var(--m-texto-2)}
+.lateral dd{margin:0;display:flex;flex-direction:column}
+.lateral .v{font-size:calc(var(--u)*4.2);line-height:1.05;font-weight:700;color:var(--m-texto);white-space:nowrap}
+.lateral .c{font-size:calc(var(--u)*1.7);line-height:1.2;color:var(--m-texto-3)}
+
+/* ===== OPÇÃO C: números por agente dentro do cartão ===== */
+.opC{grid-template-rows:calc(var(--u)*7) minmax(0,1fr) calc(var(--u)*21) calc(var(--u)*6) calc(var(--u)*3);row-gap:calc(var(--u)*1.2)}
+.opC .ag{padding:calc(var(--u)*1.2) calc(var(--u)*1.8) calc(var(--u)*1)}
+.opC .ag.run{padding:calc(var(--u)*.85) calc(var(--u)*1.45) calc(var(--u)*.65)}
+.opC .ag .nome{min-height:calc(var(--u)*2.8*1.1*2)}
+.opC .ag .nm{font-size:calc(var(--u)*2.8)}
+.opC .ag .sit{margin-top:calc(var(--u)*.5)}
+.trio{margin:calc(var(--u)*.6) 0 0;display:grid;grid-template-columns:auto auto auto;justify-content:space-between;column-gap:calc(var(--u)*1)}
+.trio dt{font-size:calc(var(--u)*1.5);line-height:1.2;color:var(--m-texto-3);white-space:nowrap}
+.trio dd{margin:0;font-size:calc(var(--u)*3.6);line-height:1.05;font-weight:700;color:var(--m-texto)}
+.ag.zero .trio dd{color:var(--m-texto-3)}
+.ag.run .trio dt{color:var(--m-run-nome);opacity:.85}
+.ag.run .trio dd{color:var(--m-run-nome)}
+.barra{margin-top:calc(var(--u)*.5);height:calc(var(--u)*.6);border-radius:calc(var(--u)*.3);background:var(--m-borda);overflow:hidden}
+.barra i{display:block;height:100%;background:var(--m-texto-3);border-radius:inherit}
+.ag.run .barra{background:rgba(255,255,255,.18)}
+.ag.run .barra i{background:var(--m-run)}
+.ag .ln{margin:0;font-size:calc(var(--u)*1.6);line-height:1.2;color:var(--m-texto-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag .ln:first-of-type{margin-top:calc(var(--u)*.5)}
+.ag .ln.hj{margin-top:auto;color:var(--m-texto-2);font-weight:600}
+.ag.run .ln{color:var(--m-run-nome);opacity:.9}
+.trinta.enxuta{padding-top:calc(var(--u)*.6)}
+.trinta.enxuta dl{grid-template-columns:.8fr 1fr 1.45fr 1.25fr 1.1fr}
+.trinta.enxuta .l1{display:flex;align-items:baseline;gap:calc(var(--u)*.8);white-space:nowrap;min-width:0}
+.trinta.enxuta dt{font-size:calc(var(--u)*1.7)}
+.trinta.enxuta .v{font-size:calc(var(--u)*2.6);line-height:1.15}
+.trinta.enxuta .c{font-size:calc(var(--u)*1.5)}
+
+/* estados da Opção A: só a faixa, na mesma escala */
+.estado{margin:14px 0 0}
+.estado>p{font-size:14px;color:var(--m-texto-2);margin:0 0 6px}
+.estado>p b{color:var(--m-texto)}
+.faixa-solta{--w:min(1920px,calc(100vw - 48px));--u:calc(var(--w) * 9 / 1600);width:var(--w);background:var(--m-fundo);
+  padding:calc(var(--u)*.6) calc(var(--u)*2.4) calc(var(--u)*1);border:1px solid #333}
+.faixa-solta .trinta{height:calc(var(--u)*8.2)}
+
+/* ===== v4 (18/12): estados novos da Opção A ===== */
+/* "● N rodando fora da tela": no lugar do complemento de "Agentes usados hoje", mesmo tamanho (1,9u), cor e peso do selo RODANDO */
+.tot .c.fora-tela{color:var(--m-run);font-weight:700}
+/* faixa em 1366×768 de verdade: complemento com o mínimo de 13 px do produto */
+.faixa-solta.r1366{--w:min(1366px,calc(100vw - 48px))}
+.r1366 .bl .c{font-size:max(13px,calc(var(--u)*1.6))}
+.r1366 .bl dt{font-size:max(13px,calc(var(--u)*1.7))}
+/* tira de cartões na altura real do cartão da Opção A (24,75u) */
+.tira{--w:min(1920px,calc(100vw - 48px));--u:calc(var(--w) * 9 / 1600);width:var(--w);background:var(--m-fundo);
+  padding:calc(var(--u)*1) calc(var(--u)*2.4);border:1px solid #333}
+.tira .grade{grid-template-rows:calc(var(--u)*24.75)}
+.ag .regua{position:absolute;right:calc(var(--u)*.8);bottom:calc(var(--u)*.6);font-size:calc(var(--u)*1.3);font-weight:700;background:var(--novo);color:#1a0016;padding:0 calc(var(--u)*.5);border-radius:calc(var(--u)*.3)}
+.tira .ag{position:relative}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Monitor: os cinco números da Atividade, últimos 30 dias</h1>
+<p>Mockup estático do Modo monitor (docs/monitor.html) em 1920×1080, tema escuro, com dados fictícios. São três opções: <b>A (recomendada)</b>, B e C. O contorno tracejado <span class="chave-novo"></span> marca o que é novo e não aparece no produto. Textos, estados e medidas estão em <b>proposta.md</b>, nesta pasta.</p>
+
+<div class="nota">
+  <p><strong>Depende do backend e da revisão de segurança.</strong> O monitor só lê <code>time_agentes_api.vitrine()</code>, que hoje devolve apenas a contagem por agente (rodando agora e execuções do dia). Não devolve situação, duração nem estimativa; isso foi uma decisão de segurança (migração 20261215e, seção 7). Execuções do período, concluídas, não concluídas por situação e as duas horas são dados novos. Nas opções A e B, o servidor entrega só os totais do período, sem pessoa, sem projeto e sem separar por agente. Na opção C, entrega esses mesmos números <b>por agente</b>, o que expõe mais.</p>
+  <ul>
+    <li><b>Período recomendado: últimos 30 dias, igual para os cinco números.</b> É o mesmo número da aba Atividade da gestão e não fica em zero de manhã. Além disso, somando muitas execuções, não dá para deduzir quanto durou uma execução específica; com "hoje", daria.</li>
+    <li>O grupo "Hoje" continua contando o dia: execuções hoje e agentes usados hoje.</li>
+    <li><b>Para o dono decidir:</b> o cartão "Rodando agora" sai do grupo Hoje. É o mesmo motivo de não trazer "Rodando agora" da gestão: o cartão do agente já acende.</li>
+  </ul>
+</div>
+<p><b>Versão 3 (18/12):</b> o dono escolheu a Opção A, e a faixa "Últimos 30 dias" agora vem em blocos, com mais respiro. Para os agentes novos, a grade continua com <b>10 posições fixas</b>: entram os agentes rodando e os mais usados, e os outros ficam escondidos. A página mostra dois momentos com 15 agentes no catálogo. A grade que cresce e as opções B e C estão no fim, como descartadas.</p>
+<p><b>Versão 4 (18/12, decisões novas do dono):</b> o complemento da squad humana ficou genérico, "Estimativa · exclui papéis sem fator", porque a vitrine só diz se há papel sem fator, e não qual. Na seção <b>"Opção A: estados novos"</b>, antes das descartadas, estão: mais de 10 rodando ("● 2 rodando fora da tela"), horas com "—" abaixo de 10 execuções terminadas, a faixa em 1366×768 e o teste dos limites de 40 caracteres no nome e 60 na linha de apoio. O aviso de agente não cadastrado fica só na gestão: <b>mockup-gestao-pendente.html</b>, nesta pasta.</p>
+
+<!-- ======================================================= OPÇÃO A ======================================================= -->
+<div class="rotulo-op" style="margin-top:28px"><h2>Opção A, escolhida (10 agentes)</h2><span class="tag rec">escolhida</span></div>
+<div class="moldura">
+<div class="tela opA">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 14:32:05</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag"><div class="nome"><span class="ord">1</span><span class="nm">Product Owner</span></div><p class="apoio">Escreve os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">2</span><span class="nm">Cientista de dados</span></div><p class="apoio">Métricas e análises</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">3</span><span class="nm">Go-to-market</span></div><p class="apoio">Cliente, preço e funil</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">4</span><span class="nm">Arquiteto</span></div><p class="apoio">Propõe opções e registra ADRs</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">5</span><span class="nm">UX/UI</span></div><p class="apoio">Desenha as telas e o visual</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">6</span><span class="nm">Dev Backend/<wbr>DBA</span></div><p class="apoio">Banco, regras de acesso, testes</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">7</span><span class="nm">Dev Frontend</span></div><p class="apoio">Constrói as telas</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">8</span><span class="nm">QA</span></div><p class="apoio">Confere contra os requisitos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">9</span><span class="nm">Segurança/<wbr>LGPD</span></div><p class="apoio">Revisa riscos e dados pessoais</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">10</span><span class="nm">DevOps</span></div><p class="apoio">Esteira: verifica o PR e publica</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">14</span><span class="c">desde 0h, horário de Brasília</span></dd></div>
+      <div class="tot"><dt>Agentes usados hoje</dt><dd><span class="v">6<span class="de"> de 10</span></span><span class="c">dos agentes desta tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">23</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">4</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">61</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 09:12</p></div>
+  </section>
+  <section class="blocos novo" aria-label="Últimos 30 dias">
+    <h2 class="per"><span>Últimos</span><span>30 dias</span></h2>
+    <dl>
+      <div class="bl"><dt>Execuções</dt><dd><span class="v">102</span><span class="c">iniciadas no período</span></dd></div>
+      <div class="bl"><dt>Concluídas</dt><dd><span class="v">95</span><span class="c">95% das que terminaram</span></dd></div>
+      <div class="bl"><dt>Não concluídas</dt><dd><span class="v">5</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+      <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">13 h 38 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+      <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">523 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span class="novo">Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<ul class="legenda">
+  <li><b>Onde:</b> uma faixa entre os totais e o rodapé, com o rótulo "Últimos 30 dias" à esquerda e <b>cinco blocos separados</b>, com 1,6u de espaço entre eles. Cada bloco tem o rótulo em cima, o valor e o complemento embaixo, como os cartões da tela.</li>
+  <li><b>Destaque:</b> o valor tem 3,2u, menos que o número do cartão do agente (7u) e que os totais do dia (8,5u).</li>
+  <li><b>Altura:</b> a faixa passou de 8,2u para 9,8u. O 1,6u a mais veio de três lugares: o topo (de 7u para 6,5u, porque havia folga ao lado da data), o número "hoje" dos cartões (de 7,5u para 7u, o que dá 0,5u em cada fileira) e 0,1u da folga que os cartões já tinham.</li>
+  <li><b>"Como calculamos"</b> vira uma frase fixa no rodapé, porque na TV não há clique.</li>
+</ul>
+
+<h3 style="font-size:18px;margin:28px 0 4px">Antes × depois da faixa "Últimos 30 dias"</h3>
+<div class="cmp">
+  <h4>Antes (primeira versão, 8,2u: itens colados, separados só por uma linha fina)</h4>
+  <div class="faixa-solta"><section class="trinta" style="height:calc(var(--u)*8.2)"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+    <div class="mi"><dt>Execuções</dt><dd><span class="v">102</span><span class="c">iniciadas no período</span></dd></div>
+    <div class="mi"><dt>Concluídas</dt><dd><span class="v">95</span><span class="c">95% das que terminaram</span></dd></div>
+    <div class="mi"><dt>Não concluídas</dt><dd><span class="v">5</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+    <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">13 h 38 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+    <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v">523 h</span><span class="c">Estimativa · sem o Cientista de dados</span></dd></div>
+  </dl></section></div>
+  <h4>Depois (9,8u: cinco blocos com 1,6u de espaço entre eles e espaço interno)</h4>
+  <div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+    <div class="bl"><dt>Execuções</dt><dd><span class="v">102</span><span class="c">iniciadas no período</span></dd></div>
+    <div class="bl"><dt>Concluídas</dt><dd><span class="v">95</span><span class="c">95% das que terminaram</span></dd></div>
+    <div class="bl"><dt>Não concluídas</dt><dd><span class="v">5</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+    <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">13 h 38 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+    <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">523 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+  </dl></section></div>
+</div>
+
+<h3 style="font-size:18px;margin:28px 0 4px">Estados da faixa</h3>
+<div class="estado"><p><b>Nenhum papel sem fator com execução concluída no período</b> (<code>sem_fator</code> falso): o complemento fica só "Estimativa".</p>
+<div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="mi"><dt>Execuções</dt><dd><span class="v">87</span><span class="c">iniciadas no período</span></dd></div>
+  <div class="mi"><dt>Concluídas</dt><dd><span class="v">84</span><span class="c">97% das que terminaram</span></dd></div>
+  <div class="mi"><dt>Não concluídas</dt><dd><span class="v">3</span><span class="c">Falhou 1 · Interrompidas 0 · Sem sinal 2</span></dd></div>
+  <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">11 h 05 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+  <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v">431 h</span><span class="c">Estimativa</span></dd></div>
+</dl></section></div></div>
+
+<div class="estado"><p><b>Menos de 10 execuções terminadas:</b> sem porcentagem, como na gestão. Abaixo de 100 h, aparecem também os minutos.</p>
+<div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="mi"><dt>Execuções</dt><dd><span class="v">7</span><span class="c">iniciadas no período</span></dd></div>
+  <div class="mi"><dt>Concluídas</dt><dd><span class="v">6</span><span class="c">Das 6 que terminaram</span></dd></div>
+  <div class="mi"><dt>Não concluídas</dt><dd><span class="v zero">0</span><span class="c">Nenhuma</span></dd></div>
+  <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">52 min</span><span class="c">Média de 9 min por execução</span></dd></div>
+  <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v">31 h 20 min</span><span class="c">Estimativa</span></dd></div>
+</dl></section></div></div>
+
+<div class="estado"><p><b>Zero no período</b> (time novo ou sem uso há 30 dias): números em cinza.</p>
+<div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="mi"><dt>Execuções</dt><dd><span class="v zero">0</span><span class="c">Nenhuma no período</span></dd></div>
+  <div class="mi"><dt>Concluídas</dt><dd><span class="v zero">0</span><span class="c">—</span></dd></div>
+  <div class="mi"><dt>Não concluídas</dt><dd><span class="v zero">0</span><span class="c">Nenhuma</span></dd></div>
+  <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v zero">0 min</span><span class="c">—</span></dd></div>
+  <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v zero">0 min</span><span class="c">Estimativa</span></dd></div>
+</dl></section></div></div>
+
+<div class="estado"><p><b>Sem dados:</b> vale para carregando, falha na leitura, atividade da vitrine desligada e servidor que ainda não envia esses números. A faixa continua no lugar, com traços, e a tela não muda de forma. O motivo aparece no aviso que já existe acima da grade.</p>
+<div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="mi"><dt>Execuções</dt><dd><span class="v sem">—</span><span class="c">sem dados</span></dd></div>
+  <div class="mi"><dt>Concluídas</dt><dd><span class="v sem">—</span><span class="c">sem dados</span></dd></div>
+  <div class="mi"><dt>Não concluídas</dt><dd><span class="v sem">—</span><span class="c">sem dados</span></dd></div>
+  <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v sem">—</span><span class="c">sem dados</span></dd></div>
+  <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v sem">—</span><span class="c">sem dados</span></dd></div>
+</dl></section></div></div>
+
+<div class="estado"><p><b>Sem conexão há mais de 5 minutos:</b> os últimos números continuam na tela, em cinza, e o rótulo mostra a hora da última leitura.</p>
+<div class="faixa-solta"><section class="blocos antigo"><h2 class="per"><span>30 dias</span><span>até 14:30</span></h2><dl>
+  <div class="mi"><dt>Execuções</dt><dd><span class="v">102</span><span class="c">iniciadas no período</span></dd></div>
+  <div class="mi"><dt>Concluídas</dt><dd><span class="v">95</span><span class="c">95% das que terminaram</span></dd></div>
+  <div class="mi"><dt>Não concluídas</dt><dd><span class="v">5</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+  <div class="mi"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">13 h 38 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+  <div class="mi"><dt>Horas de uma squad humana</dt><dd><span class="v">523 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+</dl></section></div></div>
+
+<!-- ======================================================= 10 POSIÇÕES FIXAS, 15 NO CATÁLOGO ======================================================= -->
+<div class="rotulo-op"><h2>Opção A com 15 agentes no catálogo: 10 posições fixas</h2><span class="tag rec">proposta do dono</span></div>
+<p style="font-size:15px;color:var(--m-texto-2);margin:0 0 6px;max-width:1300px">A grade continua 5×2, com o cartão completo. Primeiro entram os agentes <b>rodando agora</b>. As vagas que sobram vão para os <b>mais usados</b>: primeiro pelas execuções de hoje, depois pelas dos últimos 30 dias, depois pela ordem do fluxo. Os outros agentes ficam escondidos, sem lista, mas <b>os totais continuam somando todos</b>, e o total do time aparece em "Agentes usados hoje" ("8 de 15"). Quem já está na tela não muda de lugar. Quem entra ocupa a vaga de quem saiu, com uma transição suave de 0,6 s. Os nomes Redator técnico, Suporte, Analista de conformidade fiscal, Jurídico e Treinamento são exemplos fictícios.</p>
+<p style="font-size:15px;color:var(--m-texto-2);margin:0 0 10px;max-width:1300px">Uso nos últimos 30 dias (exemplo): Dev Frontend 19 · Product Owner 18 · Dev Backend 17 · QA 12 · UX/UI 11 · Arquiteto 9 · Redator técnico 8 · Segurança 6 · DevOps 5 · Cientista 3 · Go-to-market 2 · Suporte 2 · Jurídico 1 · Conformidade fiscal 0 · Treinamento 0.</p>
+
+<h3 style="font-size:18px;margin:18px 0 8px">Momento 1: quarta, 9h10, pouco uso</h3>
+<div class="moldura">
+<div class="tela opA">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 09:10:30</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag"><div class="nome"><span class="nm">Product Owner</span></div><p class="apoio">Escreve os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Cientista de dados</span></div><p class="apoio">Métricas e análises</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Arquiteto</span></div><p class="apoio">Propõe opções e registra ADRs</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">UX/UI</span></div><p class="apoio">Desenha as telas e o visual</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Dev Backend/<wbr>DBA</span></div><p class="apoio">Banco, regras de acesso, testes</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Dev Frontend</span></div><p class="apoio">Constrói as telas</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">QA</span></div><p class="apoio">Confere contra os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Segurança/<wbr>LGPD</span></div><p class="apoio">Revisa riscos e dados pessoais</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">DevOps</span></div><p class="apoio">Esteira: verifica o PR e publica</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero exemplo"><div class="nome"><span class="nm">Redator técnico</span></div><p class="apoio">Manuais e notas de versão</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">1</span><span class="c">desde 0h, de todos os agentes</span></dd></div>
+      <div class="tot novo"><dt>Agentes usados hoje</dt><dd><span class="v">1<span class="de"> de 15</span></span><span class="c">15 no time · 10 na tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">23</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">4</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">61</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 09:02</p></div>
+  </section>
+  <section class="blocos" aria-label="Últimos 30 dias">
+    <h2 class="per"><span>Últimos</span><span>30 dias</span></h2>
+    <dl>
+      <div class="bl"><dt>Execuções</dt><dd><span class="v">113</span><span class="c">de todos os agentes</span></dd></div>
+      <div class="bl"><dt>Concluídas</dt><dd><span class="v">107</span><span class="c">95% das que terminaram</span></dd></div>
+      <div class="bl"><dt>Não concluídas</dt><dd><span class="v">6</span><span class="c">Falhou 1 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+      <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">15 h 04 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+      <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">578 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span>Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<div class="fora">Fora da tela agora (só no mockup, não aparece na TV): <span>Go-to-market · 2 em 30 dias</span><span>Suporte · 2</span><span>Jurídico · 1</span><span>Analista de conformidade fiscal · 0</span><span>Treinamento · 0</span></div>
+<ul class="legenda">
+  <li><b>Como chegou aqui:</b> às 4h a página recarrega e monta a grade do zero. Ninguém estava rodando e ninguém tinha execução no dia, então entraram os 10 mais usados em 30 dias, <b>dispostos na ordem do fluxo</b> (Product Owner antes de Cientista e assim por diante). Às 8h30 o Product Owner rodou uma vez; ele já estava na tela, então nada se mexeu.</li>
+  <li><b>De manhã a tela não fica vazia nem aleatória:</b> mostra o time habitual do último mês, e o Redator técnico, usado com frequência, já tem lugar.</li>
+  <li><b>O número no canto saiu.</b> Com a posição variando, um "1 a 10" na ordem do fluxo daria buracos ("1, 2, 4, 5…") e pareceria erro.</li>
+</ul>
+
+<h3 style="font-size:18px;margin:36px 0 8px">Momento 2: quarta, 15h40, dois agentes de fora entraram rodando</h3>
+<div class="moldura">
+<div class="tela opA">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 15:40:05</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag"><div class="nome"><span class="nm">Product Owner</span></div><p class="apoio">Escreve os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run entrou"><div class="nome"><span class="nm">Suporte</span></div><p class="apoio">Responde chamados</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="nm">Arquiteto</span></div><p class="apoio">Propõe opções e registra ADRs</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="nm">UX/UI</span></div><p class="apoio">Desenha as telas e o visual</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="nm">Dev Backend/<wbr>DBA</span></div><p class="apoio">Banco, regras de acesso, testes</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Dev Frontend</span></div><p class="apoio">Constrói as telas</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="nm">QA</span></div><p class="apoio">Confere contra os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="nm">Segurança/<wbr>LGPD</span></div><p class="apoio">Revisa riscos e dados pessoais</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run entrou"><div class="nome"><span class="nm">Jurídico</span></div><p class="apoio">Contratos e termos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero exemplo"><div class="nome"><span class="nm">Redator técnico</span></div><p class="apoio">Manuais e notas de versão</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">16</span><span class="c">desde 0h, de todos os agentes</span></dd></div>
+      <div class="tot novo"><dt>Agentes usados hoje</dt><dd><span class="v">8<span class="de"> de 15</span></span><span class="c">15 no time · 10 na tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">21</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">3</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">63</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 15:02</p></div>
+  </section>
+  <section class="blocos" aria-label="Últimos 30 dias">
+    <h2 class="per"><span>Últimos</span><span>30 dias</span></h2>
+    <dl>
+      <div class="bl"><dt>Execuções</dt><dd><span class="v">127</span><span class="c">de todos os agentes</span></dd></div>
+      <div class="bl"><dt>Concluídas</dt><dd><span class="v">118</span><span class="c">95% das que terminaram</span></dd></div>
+      <div class="bl"><dt>Não concluídas</dt><dd><span class="v">6</span><span class="c">Falhou 1 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+      <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">16 h 32 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+      <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">634 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span>Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<div class="fora">Fora da tela agora (só no mockup): <span>Cientista de dados · 0 hoje · 3 em 30 dias</span><span>DevOps · 0 hoje · 5 em 30 dias</span><span>Go-to-market · 0 · 2</span><span>Analista de conformidade fiscal · 0 · 0</span><span>Treinamento · 0 · 0</span></div>
+<ul class="legenda">
+  <li><b>O que aconteceu:</b> Suporte e Jurídico, que estavam escondidos, começaram a rodar. Rodar agora vem antes de tudo, então os dois precisavam entrar. Saíram os dois de menor prioridade entre os que estavam na tela: Cientista de dados e DevOps, ambos sem execução hoje e com menos uso em 30 dias (3 e 5) que Segurança (6) e Redator técnico (8).</li>
+  <li><b>Vagas:</b> quem entra ocupa a vaga de quem saiu, e os outros 8 cartões não se mexem. Suporte, com mais uso em 30 dias, ficou com a primeira vaga livre (a do Cientista, posição 2); Jurídico ficou com a seguinte (a do DevOps, posição 9).</li>
+  <li><b>Transição:</b> o conteúdo do cartão some e o novo aparece no lugar, em 0,6 s, sem deslizar nem piscar. O cartão novo já entra aceso porque está rodando, e isso basta para chamar o olhar. Com "reduzir movimento" ligado no sistema, a troca é instantânea. A etiqueta rosa é só do mockup.</li>
+  <li><b>Depois que Suporte e Jurídico pararem,</b> eles continuam na tela: têm 1 execução hoje, mais do que Segurança e Redator (0 hoje). Só saem se alguém de fora passar à frente deles. Na recarga das 4h, a grade é montada de novo, na ordem do fluxo.</li>
+</ul>
+
+<h3 style="font-size:18px;margin:36px 0 8px">Onde fica o total de agentes do time</h3>
+<ul class="legenda" style="margin-top:0">
+  <li><b>Recomendado (nas duas telas acima): em "Agentes usados hoje"</b>, com o valor "8 de 15" e o complemento "15 no time · 10 na tela". A tela aprovada já usa esse formato ("6 de 10"), é um número grande e legível a distância, e a mesma frase explica por que só 10 aparecem. Com até 10 agentes no catálogo, nada muda.</li>
+  <li><b>Topo, ao lado do título ("15 agentes no time"):</b> descartado. Dá destaque demais a um dado fixo e disputa espaço com o selo "Sem conexão desde…".</li>
+  <li><b>Rodapé ("15 agentes no time · Atualiza a cada 30 s"):</b> descartado. Usa a menor letra da tela, onde quase ninguém olha.</li>
+  <li>Não há lista nem cartão dos agentes escondidos: só o número.</li>
+</ul>
+
+<!-- ======================================================= ESTADOS NOVOS (v4) ======================================================= -->
+<div class="rotulo-op"><h2>Opção A: estados novos</h2><span class="tag rec">decisões de 18/12</span></div>
+
+<h3 style="font-size:18px;margin:18px 0 8px">Mais de 10 rodando: quarta, 16h05, 12 agentes rodando</h3>
+<div class="moldura">
+<div class="tela opA">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 16:05:10</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag run"><div class="nome"><span class="nm">Product Owner</span></div><p class="apoio">Escreve os requisitos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">4</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Suporte</span></div><p class="apoio">Responde chamados</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Arquiteto</span></div><p class="apoio">Propõe opções e registra ADRs</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">UX/UI</span></div><p class="apoio">Desenha as telas e o visual</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Dev Backend/<wbr>DBA</span></div><p class="apoio">Banco, regras de acesso, testes</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO · 2</span></div><div class="num"><span class="n">5</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Dev Frontend</span></div><p class="apoio">Constrói as telas</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">4</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">QA</span></div><p class="apoio">Confere contra os requisitos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Segurança/<wbr>LGPD</span></div><p class="apoio">Revisa riscos e dados pessoais</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Jurídico</span></div><p class="apoio">Contratos e termos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="nm">Redator técnico</span></div><p class="apoio">Manuais e notas de versão</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">31</span><span class="c">desde 0h, de todos os agentes</span></dd></div>
+      <div class="tot novo"><dt>Agentes usados hoje</dt><dd><span class="v">12<span class="de"> de 15</span></span><span class="c fora-tela"><span aria-hidden="true">● </span>2 rodando fora da tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">21</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">3</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">63</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 15:02</p></div>
+  </section>
+  <section class="blocos" aria-label="Últimos 30 dias">
+    <h2 class="per"><span>Últimos</span><span>30 dias</span></h2>
+    <dl>
+      <div class="bl"><dt>Execuções</dt><dd><span class="v">129</span><span class="c">de todos os agentes</span></dd></div>
+      <div class="bl"><dt>Concluídas</dt><dd><span class="v">120</span><span class="c">95% das que terminaram</span></dd></div>
+      <div class="bl"><dt>Não concluídas</dt><dd><span class="v">6</span><span class="c">Falhou 1 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+      <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">16 h 50 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+      <div class="bl novo"><dt>Horas de uma squad humana</dt><dd><span class="v">641 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span>Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<div class="fora">Fora da tela agora (só no mockup): <span>Cientista de dados · rodando</span><span>DevOps · rodando</span><span>Go-to-market · parado</span><span>Analista de conformidade fiscal · parado</span><span>Treinamento · parado</span></div>
+<ul class="legenda">
+  <li><b>Onde fica:</b> no lugar do complemento de "Agentes usados hoje" ("15 no time · 10 na tela"), só enquanto houver agente do catálogo rodando sem cartão. O total do time continua no valor ("12 de 15"). Quando o número volta a zero, o complemento volta a ser "15 no time · 10 na tela".</li>
+  <li><b>Tamanho:</b> o mesmo dos complementos (1,9u: cerca de 20 px em 1920×1080 e 14,6 px em 1366×768), em <code>--m-run</code> e peso 700, como o selo RODANDO. Cabe com folga: são 24 caracteres numa coluna de cerca de 33u. Não cresce para não tirar altura dos totais, que estão no limite (20,5u de 21u).</li>
+  <li><b>O que conta:</b> agentes do catálogo que estão rodando e não têm cartão (um agente com 2 execuções conta 1). Pendentes não entram: eles nunca têm cartão, e a vitrine só manda a soma deles sem código. Com 1: "● 1 rodando fora da tela".</li>
+  <li><b>Quando não aparece:</b> com até 10 rodando, sem conexão há mais de 5 min (dado antigo), com a atividade desligada e com até 10 agentes no catálogo.</li>
+  <li><b>Leitor de tela:</b> "2 agentes rodando fora da tela" (o ● é escondido). Não é anunciado a cada 30 s.</li>
+  <li><b>Squad humana:</b> o complemento genérico "Estimativa · exclui papéis sem fator" aparece quando a vitrine manda <code>sem_fator</code> verdadeiro. Não cita o papel, porque a vitrine não diz qual é.</li>
+</ul>
+
+<h3 style="font-size:18px;margin:28px 0 4px">Horas com "—": menos de 10 execuções concluídas no período</h3>
+<div class="estado"><p><b>1920×1080.</b> Com menos de 10 concluídas, o servidor manda as duas horas vazias (<code>null</code>), e a TV mostra "—". As contagens continuam. Exemplo: 9 execuções, 7 concluídas, 1 interrompida e 1 em andamento. <b>Mudou em 18/12</b> (contorno tracejado): o mínimo passou a contar as concluídas, e não mais as terminadas.</p>
+<div class="faixa-solta"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="bl"><dt>Execuções</dt><dd><span class="v">9</span><span class="c">de todos os agentes</span></dd></div>
+  <div class="bl"><dt>Concluídas</dt><dd><span class="v">7</span><span class="c">Das 8 que terminaram</span></dd></div>
+  <div class="bl"><dt>Não concluídas</dt><dd><span class="v">1</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 0</span></dd></div>
+  <div class="bl novo"><dt>Horas de trabalho dos agentes</dt><dd><span class="v sem">—</span><span class="c">Aparece após 10 concluídas</span></dd></div>
+  <div class="bl novo"><dt>Horas de uma squad humana</dt><dd><span class="v sem">—</span><span class="c">Estimativa · após 10 concluídas</span></dd></div>
+</dl></section></div></div>
+<ul class="legenda">
+  <li><b>Diferente de "sem dados"</b> (que usa "—" com "sem dados" nos cinco blocos) e de <b>zero no período</b> (nenhuma execução: "0 min" em cinza, como antes). A regra para o Dev: zero execuções no período, estado zero; execuções acima de zero e horas <code>null</code>, este estado.</li>
+  <li>"Concluídas" é o rótulo do bloco ao lado, então quem lê vê na mesma faixa quantas faltam (no exemplo, 7 de 10).</li>
+  <li>Nesse estado o servidor manda <code>sem_fator</code> falso, então nunca aparece "exclui papéis sem fator" junto com o "—".</li>
+</ul>
+
+<h3 style="font-size:18px;margin:28px 0 4px">A faixa em 1366×768 (largura real, com o mínimo de 13 px)</h3>
+<div class="estado"><p><b>Os dois complementos mais longos.</b> "Estimativa · exclui papéis sem fator" tem 36 caracteres, um a menos que o texto antigo ("Estimativa · sem o Cientista de dados", 37), que já cabia justo. Se a fonte da TV for mais larga que a <code>system-ui</code> do Mac, o texto termina em "…" sem quebrar a tela. Abra esta página numa janela com pelo menos 1414 px de largura para ver em tamanho real.</p>
+<div class="faixa-solta r1366"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="bl"><dt>Execuções</dt><dd><span class="v">129</span><span class="c">de todos os agentes</span></dd></div>
+  <div class="bl"><dt>Concluídas</dt><dd><span class="v">120</span><span class="c">95% das que terminaram</span></dd></div>
+  <div class="bl"><dt>Não concluídas</dt><dd><span class="v">6</span><span class="c">Falhou 1 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+  <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">16 h 50 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+  <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">641 h</span><span class="c">Estimativa · exclui papéis sem fator</span></dd></div>
+</dl></section></div>
+<div class="faixa-solta r1366" style="margin-top:8px"><section class="blocos"><h2 class="per"><span>Últimos</span><span>30 dias</span></h2><dl>
+  <div class="bl"><dt>Execuções</dt><dd><span class="v">9</span><span class="c">de todos os agentes</span></dd></div>
+  <div class="bl"><dt>Concluídas</dt><dd><span class="v">7</span><span class="c">Das 8 que terminaram</span></dd></div>
+  <div class="bl"><dt>Não concluídas</dt><dd><span class="v">1</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 0</span></dd></div>
+  <div class="bl novo"><dt>Horas de trabalho dos agentes</dt><dd><span class="v sem">—</span><span class="c">Aparece após 10 concluídas</span></dd></div>
+  <div class="bl novo"><dt>Horas de uma squad humana</dt><dd><span class="v sem">—</span><span class="c">Estimativa · após 10 concluídas</span></dd></div>
+</dl></section></div></div>
+
+<h3 style="font-size:18px;margin:28px 0 4px">Limites do catálogo no cartão: nome até 40 caracteres, linha de apoio até 60</h3>
+<div class="estado"><p><b>Cartão na altura real da Opção A (24,75u), 1920×1080.</b> Como tudo no cartão é medido em <code>u</code> e nenhum texto dele bate no mínimo de 13 px, o corte acontece no mesmo ponto em 1366×768. A etiqueta rosa (só do mockup) mostra quantos caracteres tem cada texto.</p>
+<div class="tira opA"><ul class="grade">
+  <li class="ag"><div class="nome"><span class="nm">Analista de conformidade</span></div><p class="apoio">Confere tributos e obrigações</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div><span class="regua">24 + 29: cabe inteiro</span></li>
+  <li class="ag"><div class="nome"><span class="nm">Analista de conformidade fiscal contábil</span></div><p class="apoio">Confere notas fiscais, tributos e as obrigações de cada mês</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div><span class="regua">40 + 59: corta</span></li>
+  <li class="ag run"><div class="nome"><span class="nm">Analista de conformidade fiscal contábil</span></div><p class="apoio">Confere notas fiscais, tributos e as obrigações de cada mês</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div><span class="regua">aceso: corta igual</span></li>
+  <li class="ag"><div class="nome"><span class="nm">Esteira e publicação</span></div><p class="apoio">Esteira: verifica o PR e publica</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div><span class="regua">20 + 32: apoio no limite</span></li>
+  <li class="ag zero"><div class="nome"><span class="nm">Desenvolvimento-mobile-multiplataforma</span></div><p class="apoio">Apps</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div><span class="regua">palavra única de 38: quebra no meio</span></li>
+</ul></div></div>
+<ul class="legenda">
+  <li><b>Nome (3,4u, peso 600, até 2 linhas):</b> cabem cerca de 16 caracteres por linha, ou seja, uns 26 a 30 em duas linhas, conforme onde caem os espaços. <b>Com 40, a segunda linha termina em "…"</b> (é o <code>line-clamp: 2</code> que o cartão já tem). O nome completo continua no <code>aria-label</code> do cartão e aparece inteiro na gestão.</li>
+  <li><b>Linha de apoio (1,9u, uma linha):</b> cabem cerca de 30 caracteres. <b>Com 60, termina em "…" por volta do 30º.</b> Não dá para usar duas linhas: o cartão tem 0,2u de folga. Com o aviso acima da grade aberto, a linha de apoio some, como já acontece.</li>
+  <li><b>Proposta de corte:</b> manter os limites do banco (40 e 60), porque a gestão mostra tudo, e escrever no topo de <code>time_agentes/catalogo_agentes.sql</code> a orientação: <b>"nome: até 24 caracteres e nenhuma palavra com mais de 14; linha de apoio: até 30 caracteres. Mais que isso aparece cortado com '…' na TV."</b> O corte é feito pelo CSS, nunca por código, para o texto completo continuar no leitor de tela.</li>
+  <li>Hoje, a linha de apoio mais longa é "Esteira: verifica o PR e publica" (32), que já fica no limite. Os nomes atuais cabem.</li>
+</ul>
+
+<!-- ======================================================= DESCARTADAS ======================================================= -->
+<h2 style="font-size:22px;margin:72px 0 0;color:var(--m-texto-3)">Alternativas descartadas (só para referência)</h2>
+<div class="rotulo-op" style="margin-top:16px"><h2>Grade que cresce (15 agentes em 5×3)</h2><span class="tag alt">descartada · o dono preferiu 10 posições fixas</span></div>
+<p style="font-size:15px;color:var(--m-texto-2);margin:0 0 10px;max-width:1200px">Os agentes 11 a 15 são <b>exemplos fictícios</b>, marcados com contorno tracejado. A grade passa para 5 colunas × 3 fileiras, e o cartão fica compacto: sai a linha de apoio, e a situação e o número "hoje" passam a dividir a mesma linha.</p>
+<div class="moldura">
+<div class="tela opA">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 14:32:05</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade f3">
+      <li class="ag"><div class="nome"><span class="ord">1</span><span class="nm">Product Owner</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">2</span><span class="nm">Cientista de dados</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">3</span><span class="nm">Go-to-market</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag"><div class="nome"><span class="ord">4</span><span class="nm">Arquiteto</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag"><div class="nome"><span class="ord">5</span><span class="nm">UX/UI</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag"><div class="nome"><span class="ord">6</span><span class="nm">Dev Backend/<wbr>DBA</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">7</span><span class="nm">Dev Frontend</span></div><div class="linha"><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">8</span><span class="nm">QA</span></div><div class="linha"><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">9</span><span class="nm">Segurança/<wbr>LGPD</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">10</span><span class="nm">DevOps</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag exemplo"><div class="nome"><span class="ord">11</span><span class="nm">Redator técnico</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag run exemplo"><div class="nome"><span class="ord">12</span><span class="nm">Suporte</span></div><div class="linha"><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero exemplo"><div class="nome"><span class="ord">13</span><span class="nm">Analista de conformidade fiscal</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag exemplo"><div class="nome"><span class="ord">14</span><span class="nm">Jurídico</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></div></li>
+      <li class="ag zero exemplo"><div class="nome"><span class="ord">15</span><span class="nm">Treinamento</span></div><div class="linha"><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></div></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">18</span><span class="c">desde 0h, horário de Brasília</span></dd></div>
+      <div class="tot"><dt>Agentes usados hoje</dt><dd><span class="v">9<span class="de"> de 15</span></span><span class="c">dos agentes desta tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">23</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">4</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">61</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 09:12</p></div>
+  </section>
+  <section class="blocos" aria-label="Últimos 30 dias">
+    <h2 class="per"><span>Últimos</span><span>30 dias</span></h2>
+    <dl>
+      <div class="bl"><dt>Execuções</dt><dd><span class="v">131</span><span class="c">iniciadas no período</span></dd></div>
+      <div class="bl"><dt>Concluídas</dt><dd><span class="v">122</span><span class="c">95% das que terminaram</span></dd></div>
+      <div class="bl"><dt>Não concluídas</dt><dd><span class="v">6</span><span class="c">Falhou 1 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+      <div class="bl"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">17 h 04 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+      <div class="bl"><dt>Horas de uma squad humana</dt><dd><span class="v">655 h</span><span class="c">Estimativa · sem o Cientista de dados</span></dd></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span>Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<ul class="legenda">
+  <li><b>Por que foi descartada:</b> o cartão fica menor e perde a linha de apoio a partir do 11º agente, e a regra só vai até 20. As 10 posições fixas mantêm o cartão completo para qualquer tamanho de time.</li>
+  <li><b>Regra da grade:</b> sempre 5 colunas, na ordem do catálogo, e o número de fileiras acompanha a quantidade de agentes. Até 10 agentes, são 2 fileiras com o cartão completo. De 11 a 15, são 3 fileiras com o cartão compacto desta tela. De 16 a 20, são 4 fileiras com o cartão mínimo (nome em uma linha). As faixas de baixo e o topo não mudam.</li>
+  <li><b>Cartão compacto (11 a 15):</b> cerca de 16u de altura. O nome tem 2,6u e até duas linhas; nomes maiores terminam em "…" (veja o 13). A situação ("Parado" ou o selo "RODANDO", de 2,5u) e o número "hoje" (5u) ficam na mesma linha. O cartão aceso continua com a mesma borda, o mesmo fundo e o mesmo selo.</li>
+  <li><b>Última fileira incompleta</b> (por exemplo, 12 agentes): os cartões ficam alinhados à esquerda, com o mesmo tamanho dos outros.</li>
+</ul>
+
+<div class="rotulo-op" style="margin-top:56px"><h2>Opção B</h2><span class="tag alt">descartada</span></div>
+<div class="moldura">
+<div class="tela opB">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 14:32:05</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag"><div class="nome"><span class="ord">1</span><span class="nm">Product Owner</span></div><p class="apoio">Escreve os requisitos</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">2</span><span class="nm">Cientista de dados</span></div><p class="apoio">Métricas e análises</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">3</span><span class="nm">Go-to-market</span></div><p class="apoio">Cliente, preço e funil</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">4</span><span class="nm">Arquiteto</span></div><p class="apoio">Propõe opções e registra ADRs</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">1</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">5</span><span class="nm">UX/UI</span></div><p class="apoio">Desenha as telas e o visual</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag"><div class="nome"><span class="ord">6</span><span class="nm">Dev Backend/<wbr>DBA</span></div><p class="apoio">Banco, regras de acesso, testes</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">7</span><span class="nm">Dev Frontend</span></div><p class="apoio">Constrói as telas</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">3</span><span class="hoje">hoje</span></div></li>
+      <li class="ag run"><div class="nome"><span class="ord">8</span><span class="nm">QA</span></div><p class="apoio">Confere contra os requisitos</p><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div><div class="num"><span class="n">2</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">9</span><span class="nm">Segurança/<wbr>LGPD</span></div><p class="apoio">Revisa riscos e dados pessoais</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+      <li class="ag zero"><div class="nome"><span class="ord">10</span><span class="nm">DevOps</span></div><p class="apoio">Esteira: verifica o PR e publica</p><div class="sit"><span class="parado">Parado</span></div><div class="num"><span class="n">0</span><span class="hoje">hoje</span></div></li>
+    </ul>
+    <aside class="lateral novo" aria-label="Últimos 30 dias">
+      <h2>Últimos 30 dias</h2>
+      <dl>
+        <div class="li"><dt>Execuções</dt><dd><span class="v">102</span><span class="c">iniciadas no período</span></dd></div>
+        <div class="li"><dt>Concluídas</dt><dd><span class="v">95</span><span class="c">95% das que terminaram</span></dd></div>
+        <div class="li"><dt>Não concluídas</dt><dd><span class="v">5</span><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></dd></div>
+        <div class="li"><dt>Horas de trabalho dos agentes</dt><dd><span class="v">13 h 38 min</span><span class="c">Média de 8 min por execução</span></dd></div>
+        <div class="li"><dt>Horas de uma squad humana</dt><dd><span class="v">523 h</span><span class="c">Estimativa · sem o Cientista de dados</span></dd></div>
+      </dl>
+    </aside>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">14</span><span class="c">desde 0h, horário de Brasília</span></dd></div>
+      <div class="tot"><dt>Agentes usados hoje</dt><dd><span class="v">6<span class="de"> de 10</span></span><span class="c">dos agentes desta tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">23</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">4</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">61</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 09:12</p></div>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span class="novo">Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<ul class="legenda">
+  <li><b>Onde:</b> uma coluna à direita da grade, com os cinco números um embaixo do outro. A altura dos cartões e dos totais não muda, e os números ficam maiores que na Opção A.</li>
+  <li><b>Custo:</b> os cartões dos agentes ficam cerca de 23% mais estreitos. As linhas de apoio ficam cortadas, mais nomes quebram em duas linhas e "RODANDO · 2" pode não caber. Além disso, a coluna disputa atenção com a grade, e o dono pediu menos destaque.</li>
+</ul>
+
+<!-- ======================================================= OPÇÃO C ======================================================= -->
+<div class="rotulo-op"><h2>Opção C</h2><span class="tag alt">descartada · números por agente</span></div>
+<div class="moldura">
+<div class="tela opC">
+  <header class="topo">
+    <div class="logo">logo</div>
+    <h1>Time de agentes</h1>
+    <span class="sub novo">Cartões: últimos 30 dias</span>
+    <div class="quando"><div class="data">Quarta, 18/12</div><div class="situ">Atualizado às 14:32:05</div></div>
+    <div class="btn-cheia">Tela cheia</div>
+  </header>
+  <section class="area-agentes">
+    <ul class="grade">
+      <li class="ag"><div class="nome"><span class="ord">1</span><span class="nm">Product Owner</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio novo"><div><dt>Execuções</dt><dd>18</dd></div><div><dt>Concluídas</dt><dd>18</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl>
+        <div class="barra"><i style="width:95%"></i></div>
+        <p class="ln">Tempo: 2 h 06 min · média 7 min</p><p class="ln">Squad humana: 96 h 00 min</p><p class="ln hj">Hoje: 3 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">2</span><span class="nm">Cientista de dados</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>3</dd></div><div><dt>Concluídas</dt><dd>3</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl>
+        <div class="barra"><i style="width:16%"></i></div>
+        <p class="ln">Tempo: 21 min · média 7 min</p><p class="ln">Squad humana: sem estimativa</p><p class="ln hj">Hoje: 0 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">3</span><span class="nm">Go-to-market</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>2</dd></div><div><dt>Concluídas</dt><dd>2</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl>
+        <div class="barra"><i style="width:11%"></i></div>
+        <p class="ln">Tempo: 14 min · média 7 min</p><p class="ln">Squad humana: 7 h 00 min</p><p class="ln hj">Hoje: 0 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">4</span><span class="nm">Arquiteto</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>9</dd></div><div><dt>Concluídas</dt><dd>9</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl>
+        <div class="barra"><i style="width:47%"></i></div>
+        <p class="ln">Tempo: 1 h 21 min · média 9 min</p><p class="ln">Squad humana: 61 h 00 min</p><p class="ln hj">Hoje: 1 execução</p></li>
+      <li class="ag"><div class="nome"><span class="ord">5</span><span class="nm">UX/UI</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>11</dd></div><div><dt>Concluídas</dt><dd>10</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl>
+        <div class="barra"><i style="width:58%"></i></div>
+        <p class="ln">Tempo: 1 h 39 min · média 9 min</p><p class="ln">Squad humana: 49 h 30 min</p><p class="ln hj">Hoje: 2 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">6</span><span class="nm">Dev Backend/<wbr>DBA</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>17</dd></div><div><dt>Concluídas</dt><dd>16</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl>
+        <div class="barra"><i style="width:89%"></i></div>
+        <p class="ln">Tempo: 2 h 33 min · média 9 min</p><p class="ln">Squad humana: 98 h 30 min</p><p class="ln hj">Hoje: 3 execuções</p></li>
+      <li class="ag run"><div class="nome"><span class="ord">7</span><span class="nm">Dev Frontend</span></div><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>19</dd></div><div><dt>Concluídas</dt><dd>17</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl>
+        <div class="barra"><i style="width:100%"></i></div>
+        <p class="ln">Tempo: 2 h 51 min · média 9 min</p><p class="ln">Squad humana: 128 h</p><p class="ln hj">Hoje: 3 execuções</p></li>
+      <li class="ag run"><div class="nome"><span class="ord">8</span><span class="nm">QA</span></div><div class="sit"><span class="selo-run"><span aria-hidden="true">●</span>RODANDO</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>12</dd></div><div><dt>Concluídas</dt><dd>10</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl>
+        <div class="barra"><i style="width:63%"></i></div>
+        <p class="ln">Tempo: 1 h 12 min · média 6 min</p><p class="ln">Squad humana: 44 h 00 min</p><p class="ln hj">Hoje: 2 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">9</span><span class="nm">Segurança/<wbr>LGPD</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>6</dd></div><div><dt>Concluídas</dt><dd>6</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl>
+        <div class="barra"><i style="width:32%"></i></div>
+        <p class="ln">Tempo: 54 min · média 9 min</p><p class="ln">Squad humana: 27 h 00 min</p><p class="ln hj">Hoje: 0 execuções</p></li>
+      <li class="ag"><div class="nome"><span class="ord">10</span><span class="nm">DevOps</span></div><div class="sit"><span class="parado">Parado</span></div>
+        <dl class="trio"><div><dt>Execuções</dt><dd>5</dd></div><div><dt>Concluídas</dt><dd>4</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl>
+        <div class="barra"><i style="width:26%"></i></div>
+        <p class="ln">Tempo: 27 min · média 5 min</p><p class="ln">Squad humana: 12 h 05 min</p><p class="ln hj">Hoje: 0 execuções</p></li>
+    </ul>
+  </section>
+  <section class="totais">
+    <div class="grupo"><h2>Hoje · Quarta, 18/12</h2><dl>
+      <div class="tot"><dt>Execuções hoje</dt><dd><span class="v">14</span><span class="c">desde 0h, horário de Brasília</span></dd></div>
+      <div class="tot"><dt>Agentes usados hoje</dt><dd><span class="v">6<span class="de"> de 10</span></span><span class="c">dos agentes desta tela</span></dd></div>
+    </dl></div>
+    <div class="grupo"><h2>Backlog · Projeto exemplo</h2><dl>
+      <div class="tot"><dt>Abertos</dt><dd><span class="v">23</span><span class="c">aberto, andamento ou aguardando</span></dd></div>
+      <div class="tot"><dt>Prioridade 1</dt><dd><span class="v">4</span><span class="c">dos abertos</span></dd></div>
+      <div class="tot"><dt>Concluídos</dt><dd><span class="v">61</span><span class="c">no total</span></dd></div>
+    </dl><p class="copia">Cópia do backlog: hoje, 09:12</p></div>
+  </section>
+  <section class="trinta enxuta novo" aria-label="Últimos 30 dias, todos os agentes">
+    <h2 class="per"><span>Total</span><span>30 dias</span></h2>
+    <dl>
+      <div class="mi"><div class="l1"><dt>Execuções</dt><dd class="v">102</dd></div><span class="c">iniciadas no período</span></div>
+      <div class="mi"><div class="l1"><dt>Concluídas</dt><dd class="v">95</dd></div><span class="c">95% das que terminaram</span></div>
+      <div class="mi"><div class="l1"><dt>Não concluídas</dt><dd class="v">5</dd></div><span class="c">Falhou 0 · Interrompidas 1 · Sem sinal 4</span></div>
+      <div class="mi"><div class="l1"><dt>Horas dos agentes</dt><dd class="v">13 h 38 min</dd></div><span class="c">Média de 8 min por execução</span></div>
+      <div class="mi"><div class="l1"><dt>Squad humana</dt><dd class="v">523 h</dd></div><span class="c">Estimativa · sem o Cientista de dados</span></div>
+    </dl>
+  </section>
+  <footer class="rodape">
+    <span>Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.</span>
+    <span class="novo">Squad humana: estimativa, duração × fator de cada papel.</span>
+    <span class="dir">Atualiza a cada 30 s</span>
+  </footer>
+</div>
+</div>
+<ul class="legenda">
+  <li><b>Onde:</b> cada cartão da grade traz os números do agente nos últimos 30 dias, como na aba Atividade da gestão: Execuções, Concluídas e Não concluídas em três colunas, a barra de proporção, o tempo com a média e a estimativa de squad humana. A faixa de totais embaixo fica mais baixa, com 6u.</li>
+  <li><b>O cartão aceso</b> de quem está rodando continua igual: mesmo selo "RODANDO", mesma borda e mesmo fundo.</li>
+  <li><b>O que foi cortado para caber:</b> a linha de apoio de cada agente (por exemplo, "Escreve os requisitos"); "Última: ontem, 17:01", porque publicaria o horário de uso por agente, coisa que a vitrine evita de propósito, e porque não cabe; e o número grande "hoje" de cada agente, que vira a linha "Hoje: 3 execuções". O nome do agente passa de 3,4u para 2,8u. Também saem o link "Ver as execuções" e o "Rodando agora" dos totais.</li>
+  <li><b>Cabe sem rolagem</b> em 1920×1080 e em 1366×768, mas com pouca folga. Os rótulos das colunas usam 1,5u: 16 px em 1080 e cerca de 11,5 px em 768, pequeno para ler de longe.</li>
+  <li><b>Por que não é a recomendada:</b> publica na vitrine pública números por agente (contagens por situação, duração e estimativa), ainda sem pessoa e sem projeto, e isso depende da revisão de segurança. Também troca o foco do monitor, que hoje é "quem está trabalhando hoje", por um relatório de 30 dias, e o "hoje" de cada agente vira letra pequena.</li>
+</ul>
+</div>
+</body>
+</html>

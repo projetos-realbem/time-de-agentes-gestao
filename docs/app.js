@@ -148,7 +148,9 @@
     admProjetos: null, membros: null, acessos: null, acessosDias: 30, acessosFiltro: 'todos',
     membrosFiltro: new Set(['agu', 'ativo', 'susp', 'desat']),
     // fase 2: atividade dos agentes (período, filtros e apelido só aqui, nunca no endereço)
-    emVG: false, ativ: null, reg: null, regProjetos: null, fluxoUI: null
+    emVG: false, ativ: null, reg: null, regProjetos: null, fluxoUI: null,
+    // catálogo de agentes, como veio do banco na última resposta (contrato v2, 4.1)
+    catalogo: null
   };
 
   // ---------------------------------------------------------------------
@@ -1114,26 +1116,27 @@
   // não mostra, nem se vier); com o filtro de apelido, nenhuma contagem; aviso de autoria (C6) fixo nas
   // duas abas; período, filtros e apelido só na memória desta aba.
   // ---------------------------------------------------------------------
-  // Catálogo na ordem do fluxo de trabalho. Código = o que o banco manda (LEIAME, fase 2).
-  // fator: horas de uma squad humana por hora de execução concluída (decisão de 15/12/2026);
-  // nulo = sem estimativa (fica fora da soma).
-  // Há uma CÓPIA desta lista (código, nome e linha de apoio) em docs/monitor.js, a página pública
-  // do monitor, que não carrega este arquivo. Mudar as duas juntas: testes-tela/monitor.spec.js
-  // confere que são iguais.
-  const AGENTES = [
-    ['product-owner', 'Product Owner', 'Escreve os requisitos', 22],
-    ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', null],
-    ['go-to-market', 'Go-to-market', 'Cliente, preço e funil', 115],
-    ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs', 63],
-    ['ux-ui', 'UX/UI', 'Desenha as telas e o visual', 80],
-    ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes', 36],
-    ['dev-frontend', 'Dev Frontend', 'Constrói as telas', 52],
-    ['qa-revisor', 'QA', 'Confere contra os requisitos', 31],
-    ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais', 60],
-    ['devops', 'DevOps', 'Esteira: verifica o PR e publica', 75]
-  ].map(([codigo, nome, apoio, fator]) => Object.freeze({ codigo, nome, apoio, fator }));
-  const agenteDe = c => AGENTES.find(a => a.codigo === c) || null;
+  // Catálogo de agentes: vem do banco, na ordem do fluxo (atividade_resumo.catalogo e a primeira
+  // página de atividade_execucoes; contrato v2, 4.1 e 4.2). A página não guarda lista própria nem de
+  // reserva, e não faz a conta da estimativa: ela vem pronta (ADR 0003). Do catálogo, a página fica
+  // só com código, nome, apoio, fator e ativo; ciclo, dono e versão não aparecem nesta entrega.
+  // formato do código do agente (contrato, 2.2): o mesmo do banco e da função ta-aviso
+  const RE_CODIGO_AGENTE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+  const codigoValido = c => typeof c === 'string' && c.length >= 2 && c.length <= 40 && RE_CODIGO_AGENTE.test(c);
+  function lerCatalogo(v) {
+    if (!Array.isArray(v)) return null;
+    const vistos = new Set();
+    return v.filter(a => a && typeof a === 'object' && codigoValido(a.codigo) && typeof a.nome === 'string' && !vistos.has(a.codigo) && vistos.add(a.codigo))
+      .map(a => Object.freeze({ codigo: a.codigo, nome: a.nome, apoio: typeof a.apoio === 'string' ? a.apoio : '',
+        fator: typeof a.fator === 'number' && a.fator > 0 ? a.fator : null, ativo: a.ativo !== false }));
+  }
+  const catalogo = () => S.catalogo || [];
+  const agenteDe = c => catalogo().find(a => a.codigo === c) || null;
   const nomeAgente = c => { const a = agenteDe(c); return a ? a.nome : String(c || ''); };
+  // agente ainda não cadastrado (pendente): até 5, do mais novo para o mais antigo
+  const pendentesDe = r => (r && Array.isArray(r.pendentes) ? r.pendentes.filter(x => x && typeof x === 'object' && typeof x.agente === 'string' && x.agente).slice(0, 5) : []);
+  const CAMINHO_CATALOGO = 'time_agentes/catalogo_agentes.sql';
+  const comandoDescarte = c => "select time_agentes._pendente_descartar('" + c + "');";
   const SIT_EXEC = { rodando: ['Rodando', '●'], ok: ['Concluída', '✓'], falhou: ['Falhou', '✕'], interrompido: ['Interrompida', '■'], sem_sinal: ['Sem sinal', '◌'] };
   const SIT_EXEC_ORDEM = ['rodando', 'ok', 'falhou', 'interrompido', 'sem_sinal'];
   const PERIODOS = [[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias']];
@@ -1156,6 +1159,8 @@
   const num = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 0; };
   const hms = d => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const fDMH = v => fDM(v) + ' ' + fHora(v);
+  // faixa de agente não cadastrado: "18/12, 09:12", com vírgula (CA-72, mockup v2 da gestão)
+  const fDMHv = v => fDM(v) + ', ' + fHora(v);
 
   // Duração (4.2): "45 s", "12 min", "1 h 05 min"; 100 h ou mais: "123 h".
   function fDur(seg) {
@@ -1168,14 +1173,18 @@
     if (hh >= 100) return fmtN(hh) + ' h';
     return hh + ' h ' + String(mm).padStart(2, '0') + ' min';
   }
-  // Estimativa de horas de uma squad humana: duração das concluídas × fator do papel. Nunca por apelido.
-  const estimativaSeg = l => { const a = agenteDe(l.agente); return a && a.fator ? num(l.duracao_ok_seg) * a.fator : null; };
+  // Estimativa de horas de uma squad humana: vem pronta do banco, por papel (nunca por apelido)
+  const estimativaSeg = l => (typeof l.estimativa_seg === 'number' && isFinite(l.estimativa_seg) ? Math.max(0, l.estimativa_seg) : null);
 
   function faixaFixa(ic, partes, tipo) {
     // sem role: as faixas do Fluxo são redesenhadas a cada 30 s e não devem ser anunciadas toda vez
     const p = h('p');
     anexar(p, partes);
     return h('div', { class: 'faixa' + (tipo ? ' ' + tipo : '') }, h('span', { class: 'ic', 'aria-hidden': 'true' }, ic), h('div', null, p));
+  }
+  // faixa com mais de um parágrafo, lista e caixa de comando (agente não cadastrado)
+  function faixaCorpo(ic, filhos, tipo) {
+    return h('div', { class: 'faixa' + (tipo ? ' ' + tipo : '') }, h('span', { class: 'ic', 'aria-hidden': 'true' }, ic), h('div', { class: 'corpo' }, filhos));
   }
   const avisoAutoria = () => faixaFixa('ℹ', AVISO_AUTORIA);
   function celProjeto(x, comId) {
@@ -1326,7 +1335,8 @@
     if (falha === ERRO_SESSAO) return;
     if (S.fluxoUI !== F || F.tok !== S.navTok || seq !== F.seq) return;
     if (!falha && negado(r)) return tratarNegadoAtividade();
-    if (falha || !r || typeof r !== 'object' || r.erro || !Array.isArray(r.agentes)) {
+    // sem catálogo é resposta fora do contrato: erro de carga, sem lista de reserva
+    if (falha || !r || typeof r !== 'object' || r.erro || !Array.isArray(r.agentes) || !Array.isArray(r.catalogo)) {
       if (a.resumo) {
         // a tela continua com os últimos números; nova tentativa no próximo ciclo
         F.quando.textContent = 'Não foi possível atualizar às ' + hms(new Date()) + '. Os números são das ' + hms(a.em) + '.';
@@ -1338,6 +1348,7 @@
       return;
     }
     a.resumo = r; a.em = new Date();
+    S.catalogo = lerCatalogo(r.catalogo);
     marcarAlertaFluxo(alertaDoResumo(r));
     desenharFluxo();
     F.quando.textContent = 'Atualizado às ' + hms(a.em);
@@ -1348,7 +1359,7 @@
   function alertaDoResumo(r) {
     const al = (r && r.alertas) || {};
     const temAviso = !!(r && r.envio && r.envio.ultimo_aviso_em);
-    return (Array.isArray(al.limite) && al.limite.length > 0)
+    return (Array.isArray(al.limite) && al.limite.length > 0) || pendentesDe(r).length > 0
       || (temAviso && typeof al.dias_sem_aviso === 'number' && al.dias_sem_aviso >= LIMITE_DIAS_SEM_AVISO);
   }
 
@@ -1365,12 +1376,15 @@
     }
   }
 
-  // agentes do catálogo (sempre os dez, na ordem do fluxo) e, no fim, códigos desconhecidos como vieram
+  // cartões (contrato v2, 4.1): os ativos do catálogo, na ordem do fluxo; depois os desativados que
+  // tiveram execução no período; por último os códigos que não estão no catálogo (pendentes)
   function linhasAgentes(r) {
     const porCodigo = Object.create(null);
     (Array.isArray(r.agentes) ? r.agentes : []).forEach(l => { if (l && typeof l.agente === 'string') porCodigo[l.agente] = l; });
-    const zero = c => ({ agente: c, execucoes: 0, ok: 0, falhou: 0, interrompido: 0, sem_sinal: 0, rodando: 0, duracao_seg: 0, com_duracao: 0, duracao_ok_seg: 0, ultima_inicio: null });
-    const out = AGENTES.map(a => porCodigo[a.codigo] || zero(a.codigo));
+    const zero = c => ({ agente: c, execucoes: 0, ok: 0, falhou: 0, interrompido: 0, sem_sinal: 0, rodando: 0, duracao_seg: 0, com_duracao: 0, duracao_ok_seg: 0, estimativa_seg: null, ultima_inicio: null });
+    const cat = catalogo();
+    const out = cat.filter(a => a.ativo).map(a => porCodigo[a.codigo] || zero(a.codigo));
+    cat.filter(a => !a.ativo && porCodigo[a.codigo] && num(porCodigo[a.codigo].execucoes) > 0).forEach(a => out.push(porCodigo[a.codigo]));
     Object.keys(porCodigo).filter(c => !agenteDe(c)).sort().forEach(c => out.push(porCodigo[c]));
     return out;
   }
@@ -1391,7 +1405,7 @@
     const exec = soma('execucoes');
     const partes = [alertasEnvio(r)];
     partes.push(h('section', { 'aria-labelledby': 'num-ativ-t' }, h('h2', { id: 'num-ativ-t', class: 'sr' }, 'Números da atividade'),
-      fileiraAtividade(linhas, agora, n)));
+      fileiraAtividade(linhas, agora, n, r)));
     if (!exec) {
       partes.push(h('div', { class: 'periodo-vazio' }, h('p', null, 'Nenhuma execução nos últimos ' + n + ' dias.'),
         n !== 90 ? botao('Ver os últimos 90 dias', 'discreto', () => { A().dias = 90; F.per.value = '90'; carregarFluxo('periodo'); }, { 'data-foco': 'ver-90' }) : null));
@@ -1419,11 +1433,18 @@
         'Aconteceu ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(dia.ultima_em) + '. Nesses dias, as execuções que começaram depois do teto não foram registradas e os números estão abaixo do real. Se o volume não era esperado, pode ser uso indevido da chave de envio: avise um administrador do painel.'
         + (S.admin ? ' Avalie trocar a chave de envio.' : '')], 'atencao'));
     }
-    const porTipo = lim.filter(x => x.tipo === 'apelido' || x.tipo === 'origem');
+    // agente ainda não cadastrado (contrato v2, 4.1; mockup-gestao-pendente.html v2)
+    const pend = pendentesDe(r);
+    if (pend.length) out.push(faixaPendentes(pend, lim.find(x => x.tipo === 'pendente')));
+    // recusas antigas de agente novo com menos de 5 pendentes: frase própria na faixa de volume;
+    // com 5 pendentes, o tipo aparece só na faixa do pendente
+    const porTipo = lim.filter(x => x.tipo === 'apelido' || x.tipo === 'origem' || (x.tipo === 'pendente' && pend.length < 5));
     if (porTipo.length) {
       const frases = porTipo.map(x => {
         const v = num(x.vezes);
-        return 'O limite por ' + x.tipo + ' foi atingido ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(x.ultima_em) + '.';
+        const vezes = v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMH(x.ultima_em) + '.';
+        if (x.tipo === 'pendente') return 'O limite de 5 agentes não cadastrados foi atingido ' + vezes;
+        return 'O limite por ' + x.tipo + ' foi atingido ' + vezes;
       });
       out.push(faixaFixa('⚠', [h('strong', null, 'Avisos recusados por excesso de volume.'), ' ', frases.join(' ') + ' Os avisos acima do limite não aparecem aqui.'], 'atencao'));
     }
@@ -1435,22 +1456,127 @@
     return out;
   }
 
-  function fileiraAtividade(linhas, agora, n) {
+  // Faixa de agente ainda não cadastrado. Todos que veem o Fluxo veem o aviso e o código; só o
+  // administrador do painel vê o caminho do arquivo, o comando e o botão "Copiar". Isso é orientação
+  // de tela, não controle de acesso: o comando só funciona no SQL Editor, onde só o dono entra.
+  const COPIA = { codigo: null, ate: 0, t: null };
+  const codigoTexto = c => h('code', null, String(c));
+  function faixaPendentes(pend, recusas) {
+    const n = pend.length, um = n === 1;
+    const execs = x => { const e = num(x.execucoes); return ' · ' + fmtN(e) + (e === 1 ? ' execução' : ' execuções'); };
+    const oQue = um ? 'As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas.'
+      : 'As execuções deles estão guardadas e entram nos números, mas eles não aparecem no Modo monitor e ficam fora da estimativa de horas.';
+    const gestor = S.admin ? '' : ' Para cadastrar ou descartar, avise um administrador do painel.';
+    // código no formato vai para o comando; fora dele, o comando fica com 'código'
+    const caixa = h('code', { class: 'cmd' }, comandoDescarte(um && codigoValido(pend[0].agente) ? pend[0].agente : 'código'));
+    const corpo = [];
+    if (um) {
+      const x = pend[0];
+      corpo.push(h('p', null, h('strong', null, 'Agente ainda não cadastrado: ', codigoTexto(x.agente), '.'), ' Apareceu em ' + fDMHv(x.apareceu_em) + execs(x) + '. ' + oQue + gestor));
+    } else {
+      const primeira = [h('strong', null, n >= 5 ? '5 agentes ainda não cadastrados: o limite foi atingido.' : n + ' agentes ainda não cadastrados.')];
+      if (n >= 5) {
+        const v = recusas ? num(recusas.vezes) : 0;
+        primeira.push(' ' + (recusas
+          ? 'Enquanto houver 5, as execuções de qualquer outro agente novo são recusadas e se perdem. Isso já aconteceu ' + v + (v === 1 ? ' vez' : ' vezes') + ' nos últimos 7 dias, a última em ' + fDMHv(recusas.ultima_em) + '.'
+          : 'Enquanto houver 5, as execuções de qualquer outro agente novo serão recusadas e não ficam guardadas.'));
+      }
+      corpo.push(h('p', null, primeira));
+      corpo.push(h('ul', { class: 'pend' }, pend.map(x => h('li', null, codigoTexto(x.agente), h('span', null, 'apareceu em ' + fDMHv(x.apareceu_em) + execs(x)),
+        S.admin && codigoValido(x.agente) ? botaoCopiar(x.agente, 'Copiar comando', caixa) : null))));
+      corpo.push(h('p', null, oQue + (n >= 5 ? ' Cadastre ou descarte pelo menos um para abrir lugar.' : '') + gestor));
+    }
+    if (S.admin) {
+      corpo.push(h('p', null, h('strong', null, 'Para cadastrar:'), (um ? ' inclua o código no arquivo ' : ' inclua os códigos no arquivo '), codigoTexto(CAMINHO_CATALOGO),
+        ', com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome ' + (um ? 'dele.' : 'de cada um.')));
+      if (um) {
+        corpo.push(h('p', null, h('strong', null, 'Se o código for um engano,'), ' descarte no SQL Editor. Isso apaga as execuções guardadas dele.'));
+        corpo.push(h('div', { class: 'cmd-linha' }, caixa, codigoValido(pend[0].agente) ? botaoCopiar(pend[0].agente, 'Copiar', caixa) : null));
+      } else {
+        corpo.push(h('p', null, h('strong', null, 'Se algum código for um engano,'),
+          ' descarte no SQL Editor: "Copiar comando", na linha dele, já copia o comando com o código. Isso apaga as execuções guardadas dele. O formato é este, trocando ',
+          codigoTexto('código'), ' por um da lista:', caixa));
+      }
+    }
+    return faixaCorpo('⚠', corpo, 'atencao');
+  }
+  function pintarCopiar(b, copiado) {
+    b.replaceChildren();
+    b.classList.toggle('copiado', copiado);
+    if (copiado) anexar(b, [h('span', { 'aria-hidden': 'true' }, '✓ '), 'Copiado']);
+    else b.append(b.getAttribute('data-texto'));
+  }
+  // o redesenho de 30 s refaz o botão já com "✓ Copiado" enquanto não passam os 3 s, e devolve o foco (data-foco)
+  function botaoCopiar(codigo, texto, caixa) {
+    const b = h('button', { type: 'button', class: 'btn copiar', 'aria-label': 'Copiar o comando que descarta ' + codigo, 'data-foco': 'copiar-' + codigo, 'data-texto': texto });
+    pintarCopiar(b, COPIA.codigo === codigo && Date.now() < COPIA.ate);
+    b.addEventListener('click', () => copiarComando(codigo, b, caixa));
+    return b;
+  }
+  function anunciarFluxo(txt) {
+    const F = fluxoAtivo();
+    if (!F) return;
+    F.anuncio.textContent = '';
+    setTimeout(() => { if (F.anuncio.isConnected) F.anuncio.textContent = txt; }, 50);
+  }
+  async function copiarComando(codigo, b, caixa) {
+    const cmd = comandoDescarte(codigo);
+    const corpo = b.closest('.corpo');
+    const velha = corpo && corpo.querySelector('.falha-copia');
+    if (velha) velha.remove();
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') throw new Error('sem área de transferência');
+      await navigator.clipboard.writeText(cmd);
+    } catch (e) {
+      // plano B: o comando fica selecionado na caixa, para Ctrl+C
+      if (!caixa.isConnected) return;
+      caixa.textContent = cmd;
+      caixa.classList.add('selecionado');
+      const sel = window.getSelection(), faixa = document.createRange();
+      faixa.selectNodeContents(caixa);
+      sel.removeAllRanges(); sel.addRange(faixa);
+      const msg = h('p', { class: 'falha-copia' }, 'Não deu para copiar. O comando está selecionado: use Ctrl+C (no Mac, Cmd+C).');
+      if (corpo) corpo.append(msg);
+      anunciarFluxo(msg.textContent);
+      // some quando a pessoa clica em outro lugar
+      document.addEventListener('pointerdown', ev => { if (!b.contains(ev.target) && !caixa.contains(ev.target)) { msg.remove(); caixa.classList.remove('selecionado'); } }, { capture: true, once: true });
+      return;
+    }
+    COPIA.codigo = codigo; COPIA.ate = Date.now() + 3000;
+    clearTimeout(COPIA.t);
+    const atual = () => document.querySelector('[data-foco="copiar-' + CSS.escape(codigo) + '"]');
+    if (atual()) pintarCopiar(atual(), true);
+    anunciarFluxo('Comando copiado.');
+    COPIA.t = setTimeout(() => { COPIA.codigo = null; COPIA.t = null; const el = atual(); if (el) pintarCopiar(el, false); }, 3000);
+  }
+
+  // "Não inclui …, sem fator." (proposta v4): nomes do catálogo; código pendente aparece como código
+  function textoSemFator(codigos) {
+    if (!codigos.length) return null;
+    if (codigos.length >= 3) return 'Não inclui ' + codigos.length + ' papéis sem fator. ';
+    const nome = c => { const a = agenteDe(c); return a ? a.nome : h('span', { class: 'mono' }, c); };
+    return ['Não inclui ', nome(codigos[0]), codigos.length === 2 ? [' e ', nome(codigos[1])] : null, ', sem fator. '];
+  }
+
+  function fileiraAtividade(linhas, agora, n, r) {
     const soma = k => linhas.reduce((t, l) => t + num(l[k]), 0);
     const exec = soma('execucoes'), ok = soma('ok'), falhou = soma('falhou'), inter = soma('interrompido'), semSinal = soma('sem_sinal');
     const nao = falhou + inter + semSinal, terminadas = ok + nao;
     const usados = linhas.filter(l => num(l.execucoes) > 0).length;
     const agentesAgora = new Set(agora.map(x => x.agente)).size;
     const dur = soma('duracao_seg'), comDur = soma('com_duracao');
-    const est = linhas.reduce((t, l) => { const e = estimativaSeg(l); return e === null ? t : t + e; }, 0);
-    const semFator = linhas.some(l => l.agente === 'cientista-de-dados' && num(l.duracao_ok_seg) > 0);
+    // estimativa pronta do banco: a página não multiplica (ADR 0003)
+    const E = r && r.estimativa && typeof r.estimativa === 'object' ? r.estimativa : null;
+    const est = E && typeof E.segundos === 'number' && isFinite(E.segundos) ? E.segundos : null;
+    const semFator = E && Array.isArray(E.sem_fator) ? E.sem_fator.filter(c => typeof c === 'string' && c) : [];
+    const textoFator = textoSemFator(semFator);
     let complOk;
     if (!exec) complOk = vazioTraco();
     else if (terminadas >= MIN_TERMINADAS_PCT) complOk = Math.round(ok * 100 / terminadas) + '% das que terminaram';
     else complOk = 'Das ' + terminadas + ' que terminaram';
     const como = botao('Como calculamos', 'discreto', janelaComoCalculamos, { 'aria-label': 'Como calculamos a estimativa de horas de uma squad humana', 'data-foco': 'como-calculamos' });
     return h('dl', { class: 'fileira f7' },
-      cartaoNumero('Agentes no time', fmtN(AGENTES.length), usados ? usados + (usados === 1 ? ' usado no período' : ' usados no período') : 'Nenhum usado no período'),
+      cartaoNumero('Agentes no time', fmtN(catalogo().filter(a => a.ativo).length), usados ? usados + (usados === 1 ? ' usado no período' : ' usados no período') : 'Nenhum usado no período'),
       cartaoNumero('Rodando agora', fmtN(agora.length), agora.length ? 'Em ' + agentesAgora + (agentesAgora === 1 ? ' agente' : ' agentes') : 'Nenhum agente rodando',
         agora.length ? { tipo: 'c-run', ic: '●' } : null),
       cartaoNumero('Execuções', fmtN(exec), 'Nos últimos ' + n + ' dias'),
@@ -1458,8 +1584,8 @@
       cartaoNumero('Não concluídas', fmtN(nao), nao ? 'Falhou ' + falhou + ' · Interrompidas ' + inter + ' · Sem sinal ' + semSinal : 'Nenhuma',
         nao ? null : { tipo: 'c-ok', ic: '✓' }),
       cartaoNumero('Horas de trabalho dos agentes', fDur(dur), comDur ? 'Média de ' + fDur(dur / comDur) + ' por execução' : vazioTraco(), { texto: true }),
-      cartaoNumero('Horas de uma squad humana (estimativa)', fDur(est),
-        [semFator ? h('span', { class: 'bloco' }, 'Sem o Cientista de dados, que não tem fator. ') : null, como], { texto: true }));
+      cartaoNumero('Horas de uma squad humana (estimativa)', est === null ? null : fDur(est),
+        [textoFator ? h('span', { class: 'bloco' }, textoFator) : null, como], { texto: true }));
   }
 
   function janelaComoCalculamos() {
@@ -1471,7 +1597,7 @@
       h('table', { class: 'fatores' },
         h('caption', { class: 'sr' }, 'Fator de cada papel'),
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Papel'), h('th', { scope: 'col', class: 'n' }, 'Fator'))),
-        h('tbody', null, AGENTES.map(a => h('tr', null, h('td', null, a.nome),
+        h('tbody', null, catalogo().map(a => h('tr', null, h('td', null, a.nome),
           h('td', { class: 'n' }, a.fator ? '× ' + a.fator : 'sem fator: fica fora da soma (sem estimativa)'))))),
       h('div', { class: 'botoes' }, fechar));
     fechar.focus();
@@ -1514,9 +1640,10 @@
     const comDur = num(l.com_duracao), dur = num(l.duracao_seg);
     const est = estimativaSeg(l);
     const nome = cat ? cat.nome : String(l.agente);
+    const desativado = !!cat && !cat.ativo;
     const tempo = 'Tempo: ' + fDur(dur) + (comDur ? ' · média ' + fDur(dur / comDur) : '');
     const estTxt = 'Estimativa de squad humana: ' + (est === null ? 'sem estimativa' : fDur(est));
-    const rotulo = nome + ': ' + e + (e === 1 ? ' execução' : ' execuções') + ' nos últimos ' + n + ' dias, ' + ok + ' concluídas, ' + nao + ' não concluídas'
+    const rotulo = nome + (desativado ? ' (desativado)' : cat ? '' : ' (ainda não cadastrado)') + ': ' + e + (e === 1 ? ' execução' : ' execuções') + ' nos últimos ' + n + ' dias, ' + ok + ' concluídas, ' + nao + ' não concluídas'
       + (rodando ? ', ' + rodando + ' rodando agora' : '') + '. ' + estTxt + '. Ver as execuções.';
     const a = h('a', { class: 'ag' + (rodando ? ' rodando' : '') + (e ? '' : ' zero'), href: '#/registro', 'aria-label': rotulo, 'data-foco': 'ag-' + l.agente });
     a.addEventListener('click', ev => {
@@ -1528,8 +1655,10 @@
     const barra = maxE && e ? h('div', { class: 'barra', 'aria-hidden': 'true' }, h('i')) : null;
     if (barra) barra.firstChild.style.width = Math.max(4, Math.round(e * 100 / maxE)) + '%';
     anexar(a, [
-      h('span', { class: 'nome' }, nome),
-      cat ? h('span', { class: 'apoio' }, cat.apoio) : h('span', { class: 'apoio' }, h('span', { class: 'mono' }, String(l.agente)), ' · Agente fora da lista desta página'),
+      h('span', { class: 'nome' + (cat ? '' : ' mono') }, nome),
+      !cat ? h('span', { class: 'apoio pendente' }, h('span', { 'aria-hidden': 'true' }, '⚠ '), 'Ainda não cadastrado')
+        : desativado ? h('span', { class: 'apoio' }, h('span', { class: 'desativado' }, 'Desativado'), cat.apoio ? ' · ' + cat.apoio : '')
+          : h('span', { class: 'apoio' }, cat.apoio),
       rodando ? h('span', { class: 'luz' }, rodando > 1 ? 'Rodando: ' + rodando : 'Rodando') : h('span', { class: 'parado' }, 'Parado'),
       h('dl', null,
         h('div', null, h('dt', null, 'Execuções'), h('dd', null, fmtN(e))),
@@ -1597,7 +1726,7 @@
       if (!ms.length) { area.replaceChildren(h('p', { class: 'muted' }, 'Ainda não há totais por mês.')); return; }
       const desconhecidos = [...new Set(ms.map(x => x.agente).filter(c => !agenteDe(c)))].sort();
       const sel = h('select', { id: 'f-mensal-agente' }, h('option', { value: '' }, 'Todos os agentes'),
-        AGENTES.map(x => h('option', { value: x.codigo }, x.nome)), desconhecidos.map(c => h('option', { value: String(c) }, String(c))));
+        catalogo().map(x => h('option', { value: x.codigo }, x.nome)), desconhecidos.map(c => h('option', { value: String(c) }, String(c))));
       sel.value = a.mensalAgente;
       if (sel.value !== a.mensalAgente) { a.mensalAgente = ''; sel.value = ''; }
       const tab = h('div');
@@ -1675,10 +1804,12 @@
       .sort((p, q) => String(p[1]).localeCompare(String(q[1]), 'pt-BR'));
     return cad.concat(PROJ_ESPECIAL.map(x => [x, x]));
   }
-  function agentesDoFiltro() {
-    const out = AGENTES.map(a => [a.codigo, a.nome]);
+  // opções do filtro de agente: o catálogo e os códigos pendentes vistos (no Fluxo e nas linhas do Registro)
+  function agentesDoFiltro(linhas) {
+    const out = catalogo().map(a => [a.codigo, a.nome]);
     const r = S.ativ && S.ativ.resumo;
     const extra = new Set();
+    (linhas || []).forEach(x => { if (x && codigoValido(x.agente) && !agenteDe(x.agente)) extra.add(x.agente); });
     if (r && Array.isArray(r.agentes)) r.agentes.forEach(l => { if (l && typeof l.agente === 'string' && !agenteDe(l.agente)) extra.add(l.agente); });
     if (S.reg && S.reg.agente && !agenteDe(S.reg.agente)) extra.add(S.reg.agente);
     return out.concat([...extra].sort().map(c => [c, c]));
@@ -1699,6 +1830,15 @@
       const valor = pj.value;
       pj.replaceChildren(...ops.map(([v, t]) => h('option', { value: String(v) }, t)));
       pj.value = valor;
+    };
+    // refaz as opções de agente quando chega o catálogo ou um código pendente nas linhas
+    const refazerAgentes = () => {
+      const ops = [['', 'Todos os agentes']].concat(agentesDoFiltro(RU.linhas));
+      const atuais = [...ag.options].map(o => o.value + '\u0000' + o.textContent).join('\u0001');
+      if (ops.map(([v, t]) => v + '\u0000' + t).join('\u0001') === atuais) return;
+      const valor = ag.value || f.agente;
+      ag.replaceChildren(...ops.map(([v, t]) => h('option', { value: String(v) }, t)));
+      ag.value = valor;
     };
     per.addEventListener('change', () => { f.dias = Number(per.value); carregar(); });
     ag.addEventListener('change', () => { f.agente = ag.value; carregar(); });
@@ -1865,6 +2005,8 @@
       }
       RU.em = new Date();
       if (!mais) RU.comApelido = !!args.p_apelido;
+      // a primeira página traz o catálogo (nomes e filtro de agente para quem abre o Registro direto)
+      if (!mais && Array.isArray(r.catalogo)) { S.catalogo = lerCatalogo(r.catalogo); refazerAgentes(); }
       if (Array.isArray(r.projetos_90_dias)) {
         S.regProjetos = r.projetos_90_dias.filter(p => p && typeof p === 'object' && typeof p.projeto === 'string')
           .map(p => ({ projeto: p.projeto, projeto_nome: typeof p.projeto_nome === 'string' ? p.projeto_nome : null }));
@@ -1877,6 +2019,7 @@
       RU.temMais = r.tem_mais === true && typeof r.proximo === 'string' && r.proximo !== '';
       RU.proximo = RU.temMais ? r.proximo : null;
       if (!mais) RU.total = f.apelido ? null : (typeof r.total === 'number' ? r.total : null);
+      refazerAgentes();
       desenharLista(antes);
     }
     carregar();
@@ -2483,7 +2626,7 @@
         const j = janela('Ligar a atividade na vitrine pública?');
         const ok = botao('Ligar', 'p', () => ocupado(ok, 'Ligando...', async () => { if (await aplicar(true)) j.close(); }));
         j.trocar('Ligar a atividade na vitrine pública?',
-          h('p', null, 'Qualquer pessoa na internet passa a ver, por agente, quantos estão rodando agora e quantas execuções houve hoje. Não aparece pessoa, apelido, projeto nem horário.'),
+          h('p', null, 'Qualquer pessoa na internet passa a ver, por agente, quantos estão rodando agora e quantas execuções houve hoje. Também vê os totais dos últimos 30 dias (execuções, concluídas, não concluídas, horas dos agentes e estimativa de squad humana) e a ordem dos agentes mais usados. Não aparece pessoa, apelido, projeto nem horário.'),
           h('div', { class: 'botoes' }, ok, botao('Cancelar', '', () => j.close())));
         ok.focus();
       });
