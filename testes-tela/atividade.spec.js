@@ -255,7 +255,8 @@ test('Fluxo sem nenhuma execução, nunca: explica que o envio vem ligado, sem c
   const nada = resumo({ agora: [], agentes: [], projetos: [], projetos_90_dias: [], envio: { primeiro_aviso_em: null, ultimo_aviso_em: null }, alertas: { limite: [], dias_sem_aviso: null } });
   await entrar(page, GESTOR, { atividade_resumo: nada, atividade_execucoes: { execucoes: [], tem_mais: false, proximo: null, total: 0 } }, { hash: '#/fluxo' });
   await expect(page.getByRole('heading', { name: 'Ainda não chegou nenhuma execução' })).toBeVisible();
-  await expect(page.getByText(/plugin agentes-realbem \(antigo time-de-produto\)/)).toBeVisible();
+  await expect(page.getByText('As execuções aparecem aqui quando alguém usa um agente do plugin agentes-realbem (antigo time-de-produto) com o envio ligado.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/precisa do Node\.js 18 ou mais novo na máquina/)).toBeVisible();
   await expect(page.getByText(/seção "Painel de atividade" no README do plugin agentes-realbem\./)).toBeVisible();
   await expect(page.getByText(AUTORIA)).toBeVisible();
   await expect(page.locator('dl.fileira')).toHaveCount(0);
