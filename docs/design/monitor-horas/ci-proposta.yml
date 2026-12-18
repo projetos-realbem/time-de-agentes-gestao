@@ -1,0 +1,113 @@
+# PROPOSTA. NÃO ESTÁ ATIVA.
+# Este arquivo fica em docs/design/monitor-horas/ de propósito: o GitHub só roda o que estiver em
+# .github/workflows/. Para ativar, o dono copia para .github/workflows/testes.yml num PR próprio
+# (roteiro em docs/design/monitor-horas/roteiro-publicacao.md, "Depois: ligar os testes no PR").
+#
+# O que faz: em todo PR para o main (e em cada push no main), roda os MESMOS comandos que o
+# desenvolvedor roda no computador (time_agentes/LEIAME.md, "Rodar os testes"):
+#   banco    supabase/tests/time_agentes/rodar.sh num postgres:16 descartável
+#   funcoes  node --test da ta-aviso e da ta-backlog; unittest do leitor
+#   tela     Playwright em testes-tela/ (Supabase simulado; nada vai à rede)
+# Nenhum job publica nada, nenhum usa segredo e nenhum fala com o projeto Supabase real.
+# A publicação continua manual (SQL Editor e supabase functions deploy) e o site continua
+# sendo publicado pelo GitHub Pages a partir de main:/docs, no merge.
+#
+# Versões fixadas (conferidas em 18/12/2026 no GitHub, pela tag -> commit):
+#   actions/checkout        v7.0.1  3d3c42e5aac5ba805825da76410c181273ba90b1
+#   actions/setup-node      v7.2.0  8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+#   actions/upload-artifact v7.0.2  cf430e030ddbb5b0abf93d22962f4752f3646cd9
+#   Node 26.14.0 (o mesmo do computador onde o QA rodou); Playwright 1.66.0 (package-lock.json)
+#   postgres:16 pelo resumo da imagem (a confirmar: resumo tirado do Docker local; conferir no
+#   Docker Hub que é o índice multiplataforma antes de ativar)
+name: Testes
+
+on:
+  pull_request:            # nunca pull_request_target: PR de fork roda sem segredo e sem escrita
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  banco:
+    name: Testes de banco (Postgres 16)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TA_PG_CONTAINER: ta-ci-pg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Subir Postgres 16 descartável (só neste job)
+        run: |
+          set -euo pipefail
+          docker run -d --name "$TA_PG_CONTAINER" -e POSTGRES_PASSWORD=somente-ci \
+            postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+          for _ in $(seq 1 30); do
+            docker exec "$TA_PG_CONTAINER" pg_isready -U postgres -q && exit 0
+            sleep 1
+          done
+          echo "::error::O Postgres não subiu em 30 s. Rodar de novo; se repetir, ver docker logs no passo seguinte."
+          docker logs "$TA_PG_CONTAINER"
+          exit 1
+
+      - name: Rodar os testes de banco (o mesmo script do LEIAME)
+        run: bash supabase/tests/time_agentes/rodar.sh
+
+  funcoes:
+    name: Testes das funções e do leitor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '26.14.0'
+      - name: ta-aviso
+        run: node --test supabase/functions/ta-aviso/
+      - name: ta-backlog
+        run: node --test supabase/functions/ta-backlog/
+      - name: Leitor do backlog (Python do runner)
+        run: python3 -m unittest discover -s time_agentes/leitor -v
+
+  tela:
+    name: Testes de tela (Playwright, Supabase simulado)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: testes-tela
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '26.14.0'
+      - name: Instalar o Playwright exatamente como no package-lock.json
+        run: npm ci --ignore-scripts
+      # playwright.config.js usa channel 'chrome' (Google Chrome instalado). A imagem
+      # ubuntu-24.04 do GitHub já traz o Chrome (a confirmar na primeira execução). Se faltar,
+      # trocar este passo por: npx playwright install --with-deps chrome
+      - name: Conferir o Chrome
+        run: google-chrome --version
+      - name: Rodar os testes de tela
+        run: npx playwright test --reporter=list
+      - name: Guardar os rastros das falhas (só dados simulados)
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: playwright-rastros
+          path: testes-tela/test-results/
+          retention-days: 7

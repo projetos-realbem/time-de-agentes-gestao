@@ -1,11 +1,52 @@
 // Rodar: node --test supabase/functions/ta-aviso/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AGENTES, CAMPOS_POR_TIPO, chaveConfere, enderecoDe, ipDe, validarAviso } from './validar.ts'
+import { readFileSync } from 'node:fs'
+import {
+  CAMPOS_POR_TIPO, chaveConfere, CODIGO_AGENTE, CODIGO_MAX, CODIGO_MIN, codigoValido, enderecoDe, ipDe, validarAviso,
+} from './validar.ts'
 
-test('lista de agentes igual à do banco (time_agentes._agentes)', () => {
-  assert.deepEqual([...AGENTES].sort(), ['arquiteto', 'cientista-de-dados', 'dev-backend', 'dev-frontend', 'devops',
-    'go-to-market', 'product-owner', 'qa-revisor', 'seguranca-lgpd', 'ux-ui'])
+// O4: a regra do código é uma só. Lê o texto das duas fontes e compara.
+test('expressão e tamanho do código iguais aos do banco (time_agentes._codigo_valido, migration f)', () => {
+  const migracao = readFileSync(new URL('../../migrations/20261215f_time_agentes_catalogo.sql', import.meta.url), 'utf8')
+  const corpo = /create or replace function time_agentes\._codigo_valido\(p text\)[\s\S]*?\$\$([\s\S]*?)\$\$/.exec(migracao)
+  assert.ok(corpo, 'função _codigo_valido não encontrada na migration f')
+  const exprBanco = /~ '([^']+)'/.exec(corpo[1])
+  assert.ok(exprBanco, 'expressão não encontrada em _codigo_valido')
+  const ts = readFileSync(new URL('./validar.ts', import.meta.url), 'utf8')
+  const exprTs = /export const CODIGO_AGENTE = \/(.+)\/\n/.exec(ts)
+  assert.ok(exprTs, 'CODIGO_AGENTE não encontrado em validar.ts')
+  assert.equal(exprTs[1], exprBanco[1])
+  assert.equal(CODIGO_AGENTE.source, exprBanco[1])
+  const tamanho = /not between (\d+) and (\d+)/.exec(corpo[1])
+  assert.deepEqual([CODIGO_MIN, CODIGO_MAX], [Number(tamanho![1]), Number(tamanho![2])])
+})
+
+// Mesmos casos do teste de banco (97_catalogo.sql, parte B)
+test('formato do código: recusados e aceitos (os mesmos casos do banco)', () => {
+  const recusados: [string, unknown][] = [
+    ['maiúscula', 'Arquiteto'], ['espaço', 'arqui teto'], ['acento', 'arquitéto'],
+    ['dois-pontos', 'time-de-produto:arquiteto'], ['hífen no começo', '-arquiteto'], ['hífen no fim', 'arquiteto-'],
+    ['hífen dobrado', 'dev--backend'], ['1 caractere', 'a'], ['41 caracteres', 'a' + 'b'.repeat(40)],
+    ['começa por número', '1abc'], ['só números', '123'], ['quebra de linha no fim', 'arquiteto\n'],
+    ['largura cheia', 'ａｒｑ'], ['acento separado', 'arquitete\u0301'], ['nulo', null], ['vazio', ''],
+    ['sublinhado', 'dev_backend'], ['número', 12], ['indefinido', undefined],
+  ]
+  for (const [caso, c] of recusados) assert.equal(codigoValido(c), false, caso)
+  const aceitos = ['ab', 'a' + 'b'.repeat(39), 'agente2-v3', 'product-owner', 'ux-ui', 'arquiteto', 'dev-backend',
+    'dev-frontend', 'devops', 'qa-revisor', 'seguranca-lgpd', 'go-to-market', 'cientista-de-dados', 'qa', 'general-purpose']
+  for (const c of aceitos) assert.equal(codigoValido(c), true, c)
+})
+
+test('validarAviso: agente conferido pelo formato, não por lista (código novo passa; fora do formato, recusa)', () => {
+  const base = { tipo: 'inicio', pasta: 'x', apelido: 'ZZApelido', versao: '1.4.0', sessao: '0'.repeat(32), execucao: 'f'.repeat(32) }
+  for (const agente of ['qa', 'general-purpose', 'zz-agente-novo', 'arquiteto']) assert.ok(validarAviso({ ...base, agente }), agente)
+  for (const agente of ['QA', 'time-de-produto:arquiteto', 'arquiteto\n', 'a', 'ａｒｑ']) {
+    assert.equal(validarAviso({ ...base, agente }), null, agente)
+  }
+  const falha = { tipo: 'falha', apelido: 'ZZApelido', versao: '1.4.0', sessao: '0'.repeat(32), resultado: 'falhou' }
+  assert.ok(validarAviso({ ...falha, agente: 'zz-agente-novo' }))
+  assert.equal(validarAviso({ ...falha, agente: 'Zz' }), null)
 })
 
 test('listas fechadas por tipo iguais às do banco (receber_aviso)', () => {

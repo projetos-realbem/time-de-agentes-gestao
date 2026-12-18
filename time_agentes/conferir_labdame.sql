@@ -99,3 +99,70 @@ select extname, extversion from pg_extension where extname = 'pg_cron';
 
 -- 8f. Depois de publicar a ta-aviso, conferir a origem com chamada real
 --     (LEIAME, "Conferir a origem depois da publicação"). Não é SQL.
+
+-- =====================================================================
+-- 9. Antes da migration f (catálogo de agentes, pendentes, estimativa no
+--    banco, foto dos números públicos). Rodar DEPOIS de a até e aplicadas;
+--    continua só de leitura. Contrato: docs/design/monitor-horas/contrato.md, 2.4.
+-- =====================================================================
+
+-- 9a. Nenhuma execução com código fora dos dez (a chave estrangeira nova
+--     exige que todo código exista no catálogo). Esperado: 0 linhas.
+select 'execucoes' as tabela, agente, count(*) from time_agentes.execucoes
+ where agente <> all (array['product-owner', 'ux-ui', 'arquiteto', 'dev-backend', 'dev-frontend', 'devops', 'qa-revisor',
+                            'seguranca-lgpd', 'go-to-market', 'cientista-de-dados'])
+ group by agente
+union all
+select 'execucoes_mensal', agente, count(*) from time_agentes.execucoes_mensal
+ where agente <> all (array['product-owner', 'ux-ui', 'arquiteto', 'dev-backend', 'dev-frontend', 'devops', 'qa-revisor',
+                            'seguranca-lgpd', 'go-to-market', 'cientista-de-dados'])
+ group by agente;
+
+-- 9b. Regras que a migration f troca. Esperado: 3 linhas: as duas regras da
+--     lista fixa (execucoes e execucoes_mensal, com _agentes()) e
+--     contadores_chave_check (sem 'pendente' ainda).
+select conrelid::regclass as tabela, conname, pg_get_constraintdef(oid) as regra
+  from pg_constraint
+ where conrelid in ('time_agentes.execucoes'::regclass, 'time_agentes.execucoes_mensal'::regclass, 'time_agentes.contadores'::regclass)
+   and contype = 'c'
+   and (pg_get_constraintdef(oid) like '%_agentes()%' or conname = 'contadores_chave_check')
+ order by 1, 2;
+
+-- 9c. Nada da migration f existe ainda (primeira aplicação). Esperado: 0 linhas
+--     e a função _agentes() ainda existe (true).
+select c.relname from pg_class c
+ where c.relnamespace = 'time_agentes'::regnamespace and c.relname in ('agentes', 'vitrine_foto', 'catalogo_aplicacoes');
+select to_regprocedure('time_agentes._agentes()') is not null as lista_fixa_existe;
+
+-- 9d. O que a migration f usa. Esperado: tudo true.
+select o as objeto, to_regprocedure(o) is not null as existe
+  from unnest(array['time_agentes._so_inclusao()', 'time_agentes._sem_truncate()', 'time_agentes._prazo_sem_sinal()',
+                    'time_agentes._guarda_do_dia()', 'time_agentes._situacao_efetiva(text,timestamptz)',
+                    'time_agentes._porta_atividade(text,jsonb,text,boolean)', 'sha256(bytea)',
+                    'pg_advisory_xact_lock(bigint)']) o;
+
+-- =====================================================================
+-- 10. Depois da migration f e de cada aplicação do arquivo
+--     time_agentes/catalogo_agentes.sql. Só leitura.
+-- =====================================================================
+
+-- 10a. Última aplicação do catálogo (R3). O "resumo" é o SHA-256 da lista
+--      aplicada: aplicar o mesmo arquivo de novo devolve o mesmo resumo.
+select aplicado_em, itens, resumo from time_agentes.catalogo_aplicacoes order by id desc limit 1;
+
+-- 10b. Catálogo gravado, na ordem do fluxo (dono e versão nunca saem na vitrine).
+select ordem, codigo, situacao, nome, apoio, fator, dono, versao from time_agentes.agentes
+ where situacao <> 'pendente' order by ordem;
+
+-- 10c. Pendentes (código, quando apareceu, quantas execuções). Conferir antes
+--      de cadastrar um deles (LEIAME, "Catálogo de agentes").
+select a.codigo, a.criado_em,
+       (select count(*) from time_agentes.execucoes e where e.agente = a.codigo)
+       + coalesce((select sum(m.quantidade) from time_agentes.execucoes_mensal m where m.agente = a.codigo), 0) as execucoes
+  from time_agentes.agentes a where a.situacao = 'pendente' order by a.criado_em desc;
+
+-- 10d. Estado da foto dos números públicos. corte: a hora cheia retratada;
+--      conferido_ate: a última hora em que a regra dos 3 foi conferida;
+--      gravada_em: quando a foto foi gravada. Esperado depois da migration:
+--      corte preenchido.
+select corte, conferido_ate, gravada_em from time_agentes.vitrine_foto;

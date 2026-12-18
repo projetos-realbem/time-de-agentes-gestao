@@ -154,7 +154,9 @@ test('administrador sem o papel de gestor também vê a atividade', async ({ pag
 // Fluxo: conteúdo, estimativa e estados
 // ---------------------------------------------------------------------------------------------
 test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, agentes na ordem do fluxo e por projeto', async ({ page }) => {
-  await entrar(page, GESTOR, { atividade_resumo: resumo({ agentes: AGENTES_CHEIO.concat([agente('agente-novo', { execucoes: 1, ok: 1, duracao_seg: 60, com_duracao: 1, duracao_ok_seg: 60 })]) }) }, { hash: '#/fluxo' });
+  // agente-novo: código fora do catálogo (pendente), com execução concluída
+  await entrar(page, GESTOR, { atividade_resumo: resumo({ agentes: AGENTES_CHEIO.concat([agente('agente-novo', { execucoes: 1, ok: 1, duracao_seg: 60, com_duracao: 1, duracao_ok_seg: 60 })]),
+    pendentes: [{ agente: 'agente-novo', apareceu_em: iso(2 * H), execucoes: 1 }] }) }, { hash: '#/fluxo' });
   await expect(page.getByText(AUTORIA)).toBeVisible();
   expect(chamadas('atividade_resumo')[0].args).toEqual({ p_dias: 30, p_atualizacao: false });
   await expect(page.locator('.quando')).toHaveText(/^Atualizado às \d{2}:\d{2}:\d{2}$/);
@@ -169,10 +171,12 @@ test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, ag
   await expect(cartaoNum(page, 'Concluídas')).toContainText('88% das que terminaram');
   await expect(cartaoNum(page, 'Não concluídas')).toContainText('Falhou 1 · Interrompidas 1 · Sem sinal 1');
   await expect(cartaoNum(page, 'Horas de trabalho dos agentes').locator('.valor')).toHaveText('3 h 15 min');
-  // estimativa: só os papéis com fator; o desconhecido e o cientista de dados ficam fora
+  // estimativa pronta do banco; os papéis sem fator (cientista de dados e o pendente, como código) ficam fora
   const est7 = cartaoNum(page, 'Horas de uma squad humana (estimativa)');
   await expect(est7.locator('.valor')).toHaveText('75 h 06 min');
-  await expect(est7).toContainText('Sem o Cientista de dados, que não tem fator.');
+  await expect(est7.locator('.bloco')).toHaveText('Não inclui Cientista de dados e agente-novo, sem fator. ');
+  await expect(est7.locator('.bloco .mono')).toHaveText('agente-novo');
+  await expect(est7).not.toContainText('Sem o Cientista de dados');
   await est7.getByRole('button', { name: 'Como calculamos a estimativa de horas de uma squad humana' }).click();
   const jan = page.getByRole('dialog', { name: 'Como calculamos as horas de uma squad humana' });
   await expect(jan.getByText('Estimativa, não medição: duração das execuções concluídas × fator do papel, calibrado pela mediana das estimativas manuais do painel antigo. Serve para dimensionar o uso da ferramenta, não para avaliar pessoas.')).toBeVisible();
@@ -188,7 +192,7 @@ test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, ag
   await expect(agora.locator('tbody tr').first()).toContainText('(há 22 min)');
   await expect(agora.locator('tbody tr').nth(1)).toContainText('(há 2 h 30 min) ⏱ (sem aviso de fim ainda)');
   await expect(page.getByText(/tucano/i)).toHaveCount(0);
-  // agentes: os dez do catálogo na ordem do fluxo, o desconhecido no fim
+  // agentes: os dez do catálogo na ordem do fluxo, o pendente no fim
   const nomes = await page.locator('ul.agentes a.ag .nome').allTextContents();
   expect(nomes).toEqual(['Product Owner', 'Cientista de dados', 'Go-to-market', 'Arquiteto', 'UX/UI', 'Dev Backend/DBA', 'Dev Frontend', 'QA', 'Segurança/LGPD', 'DevOps', 'agente-novo']);
   const qa = page.getByRole('link', { name: /^QA: 15 execuções nos últimos 30 dias, 11 concluídas, 3 não concluídas, 1 rodando agora\. Estimativa de squad humana: 62 h 00 min\. Ver as execuções\.$/ });
@@ -196,7 +200,11 @@ test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, ag
   await expect(qa.locator('.luz')).toHaveText('Rodando');
   await expect(page.getByRole('link', { name: /^Cientista de dados: .*Estimativa de squad humana: sem estimativa\./ })).toBeVisible();
   await expect(page.getByRole('link', { name: /^Go-to-market: 0 execuções/ })).toContainText('Nenhuma execução no período');
-  await expect(page.getByRole('link', { name: /^agente-novo:/ })).toContainText('Agente fora da lista desta página');
+  const novo = page.getByRole('link', { name: /^agente-novo \(ainda não cadastrado\): 1 execução .*Estimativa de squad humana: sem estimativa\./ });
+  await expect(novo.locator('.nome')).toHaveClass(/\bmono\b/);
+  await expect(novo.locator('.apoio')).toHaveText('⚠ Ainda não cadastrado');
+  await expect(novo.locator('.ver')).toHaveText('Ver as execuções →');
+  await expect(page.getByText('Agente fora da lista desta página')).toHaveCount(0);
   // barras decorativas só com dois ou mais agentes usados
   expect(await page.locator('ul.agentes .barra[aria-hidden="true"]').count()).toBe(6);
   // por projeto: nome e identificador; (outro) e (sem projeto) com as notas; sem link para administração (gestor)
@@ -794,7 +802,8 @@ test('administração: atividade na vitrine pública liga com confirmação e de
   await expect(monitor).toHaveAttribute('rel', 'noopener noreferrer');
   await sw.click();
   const jan = page.getByRole('dialog', { name: 'Ligar a atividade na vitrine pública?' });
-  await expect(jan.getByText(/Não aparece pessoa, apelido, projeto nem horário\./)).toBeVisible();
+  // o texto diz tudo o que passa a ser público, inclusive a faixa de 30 dias e a ordem de uso
+  await expect(jan.locator('p')).toHaveText('Qualquer pessoa na internet passa a ver, por agente, quantos estão rodando agora e quantas execuções houve hoje. Também vê os totais dos últimos 30 dias (execuções, concluídas, não concluídas, horas dos agentes e estimativa de squad humana) e a ordem dos agentes mais usados. Não aparece pessoa, apelido, projeto nem horário.');
   await jan.getByRole('button', { name: 'Ligar' }).click();
   await expect(sw).toHaveAttribute('aria-checked', 'true');
   expect(chamadas('adm_vitrine_atividade').map(c => c.args)).toEqual([{ p_ligada: true }]);

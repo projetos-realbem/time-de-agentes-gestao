@@ -6,3 +6,4 @@ supabase/.temp/
 node_modules/
 testes-tela/test-results/
 testes-tela/playwright-report/
+test-results/

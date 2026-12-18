@@ -77,8 +77,9 @@ insert into _r select 'f_pasta_acento', pg_temp.av('inicio', 'ux-ui', 'Relatóri
 insert into _r select 'f_campo_a_mais', pg_temp.av('inicio', 'arquiteto', 'x', 'ZZApelidoUm', '9', '9', 'o1',
                                                    '{"pedido":"ZZPEDIDO"}');
 insert into _r select 'f_campo_a_menos', time_agentes_api.receber_aviso('{"tipo":"inicio"}', repeat('a', 64), repeat('a', 64));
-insert into _r select 'f_agente_fora', pg_temp.av('inicio', 'general-purpose', 'x', 'ZZApelidoUm', '9', '9');
-insert into _r select 'f_agente_qa', pg_temp.av('inicio', 'qa', 'x', 'ZZApelidoUm', '9', '9');
+-- migration f: o código é conferido pelo FORMATO; 'general-purpose' e 'qa' passam (viram pendente, ver 97_catalogo)
+insert into _r select 'f_agente_fora', pg_temp.av('inicio', 'General-Purpose', 'x', 'ZZApelidoUm', '9', '9');
+insert into _r select 'f_agente_qa', pg_temp.av('inicio', 'time-de-produto:qa', 'x', 'ZZApelidoUm', '9', '9');
 insert into _r select 'f_apelido_html', pg_temp.av('inicio', 'arquiteto', 'x', '<b>ZZ</b>', '9', '9');
 insert into _r select 'f_apelido_formula', pg_temp.av('inicio', 'arquiteto', 'x', '=1+1', '9', '9');
 insert into _r select 'f_apelido_email', pg_temp.av('inicio', 'arquiteto', 'x', 'alguem@example.com', '9', '9');
@@ -111,7 +112,7 @@ insert into _r select 'f_falha_com_execucao', pg_temp.falha('arquiteto', 'ZZApel
 insert into _r select 'f_falha_sem_agente', time_agentes_api.receber_aviso(
   jsonb_build_object('tipo', 'falha', 'apelido', 'ZZApelidoUm', 'versao', '1.4.0', 'sessao', md5('s1'), 'resultado', 'falhou'),
   repeat('a', 64), pg_temp.apr('ZZApelidoUm'));
-insert into _r select 'f_falha_agente_fora', pg_temp.falha('general-purpose', 'ZZApelidoUm', '1');
+insert into _r select 'f_falha_agente_fora', pg_temp.falha('time-de-produto:arquiteto', 'ZZApelidoUm', '1');
 insert into _r select 'f_fim_sessao_com_agente', pg_temp.fim_sessao('ZZApelidoUm', '1', 'o1', '{"agente":"arquiteto"}');
 insert into _r select 'f_fim_sessao_com_pasta', pg_temp.fim_sessao('ZZApelidoUm', '1', 'o1', '{"pasta":"ZZSECRETO"}');
 select pg_temp.dono();
@@ -130,7 +131,7 @@ insert into _chk(teste, obtido, esperado) values
  ('linha gravada: rodando, horário do servidor, versão, ids resumidos; sem fim nem duração',
   (select concat_ws('/', situacao, inicio = now(), versao_plugin, sessao = md5('s1'), fim is null, duracao_s is null)
      from time_agentes.execucoes where sessao = md5('s1') and execucao = md5('e1')), 'rodando/t/1.4.0/t/t/t'),
- ('formato: campo a mais, a menos, agente fora da lista (inclusive "qa"), apelido com HTML, fórmula, e-mail, acento ou '
+ ('formato: campo a mais, a menos, agente fora do formato (maiúscula, prefixo time-de-produto:), apelido com HTML, fórmula, e-mail, acento ou '
   || 'espaço, tipo, versão número, id fora do formato (início e fim), pasta longa, origem ou apelido do contador em claro, '
   || 'não objeto, início com resultado, fim sem resultado ou com resultado fora da lista, falha com ok, com execução, '
   || 'sem agente ou com agente fora, fim_sessao com agente ou pasta: recusados',
@@ -408,7 +409,8 @@ insert into _r select 'pag_cursor_sumido', time_agentes_api.atividade_execucoes(
 insert into _r select 'p_dias', time_agentes_api.atividade_resumo(5);
 insert into _r select 'p_dias_nulo', time_agentes_api.atividade_resumo(null);
 insert into _r select 'p_lista_dias', time_agentes_api.atividade_execucoes(p_dias => 91);
-insert into _r select 'p_agente', time_agentes_api.atividade_execucoes(p_agente => 'qa');
+-- 'qa' está no formato (lista vazia, ver 97_catalogo); fora do formato é parâmetro inválido
+insert into _r select 'p_agente', time_agentes_api.atividade_execucoes(p_agente => 'QA');
 insert into _r select 'p_projeto', time_agentes_api.atividade_execucoes(p_projeto => 'Proj A');
 insert into _r select 'p_situacao', time_agentes_api.atividade_execucoes(p_situacoes => array['ok', 'quebrado']);
 insert into _r select 'p_apelido', time_agentes_api.atividade_execucoes(p_apelido => '<b>');
@@ -434,7 +436,7 @@ insert into _chk(teste, obtido, esperado) values
   (select concat_ws('/', (select string_agg(k, ',' order by k) from jsonb_object_keys(r) k),
                          (select string_agg(k, ',' order by k) from jsonb_object_keys(r->'periodo') k), r->'periodo'->>'dias')
      from _r where caso = 'resumo'),
-  'agentes,agora,alertas,envio,gerado_em,periodo,projetos,projetos_90_dias/ate,desde,dias/30'),
+  'agentes,agora,alertas,catalogo,envio,estimativa,gerado_em,pendentes,periodo,projetos,projetos_90_dias/ate,desde,dias/30'),
  ('resumo: datas em ISO com o fuso de São Paulo',
   (select (r->>'gerado_em' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+-03:00$')::text from _r where caso = 'resumo'), 'true'),
  ('agora: só as rodando, sem apelido nem id, com agente, projeto, nome do projeto e início, do mais antigo ao mais novo',
@@ -446,7 +448,7 @@ insert into _chk(teste, obtido, esperado) values
   (select concat_ws('/', (select string_agg(a->>'agente', ',') from jsonb_array_elements(r->'agentes') a),
      (select string_agg(distinct k, ',' order by k) from jsonb_array_elements(r->'agentes') a, jsonb_object_keys(a) k))
      from _r where caso = 'resumo'),
-  'arquiteto,devops,qa-revisor,ux-ui/agente,com_duracao,duracao_ok_seg,duracao_seg,execucoes,falhou,interrompido,ok,rodando,sem_sinal,ultima_inicio'),
+  'arquiteto,devops,qa-revisor,ux-ui/agente,com_duracao,duracao_ok_seg,duracao_seg,estimativa_seg,execucoes,falhou,interrompido,ok,rodando,sem_sinal,ultima_inicio'),
  ('agentes: arquiteto com 1 ok (120 s) e 1 rodando (a retomada); ux-ui com o sem_sinal fechado; duração total e só de ok',
   (select string_agg(concat_ws(':', a->>'agente', a->>'execucoes', a->>'ok', a->>'rodando', a->>'duracao_seg', a->>'com_duracao',
                                a->>'duracao_ok_seg'), ',')
@@ -778,15 +780,20 @@ insert into _r select 'vit_ligada', time_agentes_api.vitrine();
 select pg_temp.dono();
 insert into _chk(teste, obtido, esperado) values
  ('vitrine: administrador liga a atividade pública', (select r::text from _r where caso = 'vit_liga'), '{"ok": true}'),
- ('vitrine: só "agora" e "hoje", por agente, só com números',
+ ('vitrine: por agente só "agora" e "hoje", só com números; do time, outros, periodo_30d e ordem_30d (migration f)',
   concat_ws('/', (select string_agg(k, ',' order by k) from _r, jsonb_object_keys(r->'atividade') k where caso = 'vit_ligada'),
     (select string_agg(distinct k, ',' order by k) from _r, jsonb_array_elements(r->'atividade'->'agora') a, jsonb_object_keys(a) k
       where caso = 'vit_ligada'),
     (select string_agg(distinct k, ',' order by k) from _r, jsonb_array_elements(r->'atividade'->'hoje') a, jsonb_object_keys(a) k
-      where caso = 'vit_ligada')), 'agora,hoje/agente,rodando/agente,execucoes'),
- ('vitrine: sem pessoa, projeto, horário nem duração',
-  (select (r->'atividade')::text ~* 'zz|proj|outro|sem projeto|apelido|inicio|fim|duracao|[0-9]{4}-[0-9]{2}' from _r where caso = 'vit_ligada')::text,
+      where caso = 'vit_ligada')), 'agora,hoje,ordem_30d,outros,periodo_30d/agente,rodando/agente,execucoes'),
+ ('vitrine: sem pessoa, projeto, horário nem duração por agente (as somas de 30 dias e "outros" à parte, abaixo)',
+  (select ((r->'atividade') - 'periodo_30d' - 'outros')::text ~* 'zz|proj|outro|sem projeto|apelido|inicio|fim|duracao|[0-9]{4}-[0-9]{2}'
+     from _r where caso = 'vit_ligada')::text,
   'false'),
+ ('vitrine: outros e periodo_30d só com números (ou nulo e verdadeiro/falso), sem texto nem data',
+  (select count(*)::text from _r, lateral (select value from jsonb_each(r->'atividade'->'outros')
+                                           union all select value from jsonb_each(r->'atividade'->'periodo_30d')) v
+    where caso = 'vit_ligada' and jsonb_typeof(v.value) not in ('number', 'null', 'boolean')), '0'),
  ('vitrine: rodando agora por agente (devops tem várias; ux-ui só a da pasta com acento)',
   (select concat_ws('/', (select (a->>'rodando')::int > 100 from jsonb_array_elements(r->'atividade'->'agora') a where a->>'agente' = 'devops'),
                          (select count(*) from jsonb_array_elements(r->'atividade'->'agora') a where a->>'agente' = 'ux-ui'))
@@ -869,7 +876,7 @@ insert into _chk(teste, obtido, esperado) values
 update time_agentes.atividade_estado set primeiro_aviso_em = '2026-01-01T00:00:00Z', ultimo_aviso_em = '2026-01-02T00:00:00Z';
 select pg_temp.servico();
 insert into _r select 'est_ignorado', pg_temp.fim_sessao('ZZRes', 'R', 'o11');
-insert into _r select 'est_recusado', pg_temp.av('inicio', 'qa', 'x', 'ZZRes', 'E', '1', 'o11');
+insert into _r select 'est_recusado', pg_temp.av('inicio', 'QA', 'x', 'ZZRes', 'E', '1', 'o11');
 select pg_temp.dono();
 create temp table _est1 as select * from time_agentes.atividade_estado;
 select pg_temp.servico();

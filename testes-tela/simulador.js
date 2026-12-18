@@ -23,6 +23,58 @@ const EMAIL = 'pessoa@example.com';
 const SENHA = 'senha-de-teste';
 const CODIGO = '123456';
 
+// Catálogo dos testes (contrato v2, 2.1 e 4.1): os dez agentes de hoje, na ordem do fluxo, com os
+// fatores atuais. A governança (ciclo, dono, versão) vem como o banco manda, para provar que a página
+// não mostra; os testes que precisam conferem com valores inconfundíveis.
+const CATALOGO = [
+  ['product-owner', 'Product Owner', 'Escreve os requisitos', 22],
+  ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', null],
+  ['go-to-market', 'Go-to-market', 'Cliente, preço e funil', 115],
+  ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs', 63],
+  ['ux-ui', 'UX/UI', 'Desenha as telas e o visual', 80],
+  ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes', 36],
+  ['dev-frontend', 'Dev Frontend', 'Constrói as telas', 52],
+  ['qa-revisor', 'QA', 'Confere contra os requisitos', 31],
+  ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais', 60],
+  ['devops', 'DevOps', 'Esteira: verifica o PR e publica', 75]
+].map(([codigo, nome, apoio, fator]) => ({ codigo, nome, apoio, fator, ativo: true, ciclo: 'aprovado', dono: null, versao: null }));
+// o catálogo como a vitrine pública manda: só ativos, só código, nome e apoio (contrato, 3.2)
+const catalogoVitrine = lista => (lista || CATALOGO).filter(a => a.ativo !== false).map(a => ({ codigo: a.codigo, nome: a.nome, apoio: a.apoio }));
+const tem = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+// atividade_resumo no contrato v2 (4.1): o que o teste não trouxer é completado como o banco faria
+// (estimativa = duração das concluídas × fator, sem fator = códigos sem fator com duração, cadastrados
+// primeiro e pendentes depois, em ordem alfabética). Chave presente com undefined = "não vem".
+function resumoContrato(r) {
+  if (!r || typeof r !== 'object' || !Array.isArray(r.agentes)) return r;
+  const o = Object.assign({}, r);
+  if (!tem(o, 'catalogo')) o.catalogo = CATALOGO;
+  const cat = Array.isArray(o.catalogo) ? o.catalogo : [];
+  const de = c => cat.find(a => a.codigo === c);
+  o.agentes = o.agentes.map(l => {
+    if (!l || typeof l !== 'object' || tem(l, 'estimativa_seg')) return l;
+    const a = de(l.agente);
+    return Object.assign({}, l, { estimativa_seg: a && a.fator ? Math.round((l.duracao_ok_seg || 0) * a.fator) : null });
+  });
+  if (!tem(o, 'estimativa')) {
+    const semFator = o.agentes.filter(l => l && !(de(l.agente) && de(l.agente).fator) && (l.duracao_ok_seg || 0) > 0).map(l => l.agente);
+    const ordem = c => { const i = cat.findIndex(a => a.codigo === c); return i < 0 ? 1e6 : i; };
+    semFator.sort((x, y) => (ordem(x) - ordem(y)) || (x < y ? -1 : x > y ? 1 : 0));
+    o.estimativa = { segundos: o.agentes.reduce((t, l) => t + (l && typeof l.estimativa_seg === 'number' ? l.estimativa_seg : 0), 0), sem_fator: semFator };
+  }
+  if (!tem(o, 'pendentes')) o.pendentes = [];
+  return o;
+}
+// primeira página de atividade_execucoes (sem cursor) traz o catálogo (contrato, 4.2)
+function execucoesComCatalogo(r, args) {
+  if (!r || typeof r !== 'object' || !Array.isArray(r.execucoes) || (args && args.p_cursor) || tem(r, 'catalogo')) return r;
+  return Object.assign({}, r, { catalogo: CATALOGO });
+}
+// vitrine no contrato v2 (3.2): sem a chave, vem o catálogo dos dez
+function vitrineContrato(r) {
+  if (!r || typeof r !== 'object' || r.__status || tem(r, 'catalogo')) return r;
+  return Object.assign({ catalogo: catalogoVitrine() }, r);
+}
+
 const QR = 'data:image/svg+xml;utf-8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>';
 
 // cenario: { fatores: [{id, factor_type, status, friendly_name}], rpc: { nome: (args, estado) => resposta | promessa | {__status, body} }, refreshFalha,
@@ -113,8 +165,11 @@ async function montar(page, cenario) {
       const h = cenario.rpc && cenario.rpc[nome];
       if (!h) return json(route, 404, { code: 'PGRST202', message: 'nao simulado' });
       // a resposta pode ser uma promessa (para o estado "carregando" e respostas fora de ordem)
-      const r = await (typeof h === 'function' ? h(corpo, est) : h);
+      let r = await (typeof h === 'function' ? h(corpo, est) : h);
       if (page.isClosed()) return;
+      if (nome === 'atividade_resumo') r = resumoContrato(r);
+      if (nome === 'atividade_execucoes') r = execucoesComCatalogo(r, corpo);
+      if (nome === 'vitrine') r = vitrineContrato(r);
       if (r && r.__status) return json(route, r.__status, r.body);
       return json(route, 200, r);
     }
@@ -210,4 +265,4 @@ async function instalarRelogio(page, opcoes) {
   await page.addInitScript(() => { try { performance.getEntriesByType = t => window.__tipoNavReal(t); } catch (e) { /* segue */ } });
 }
 
-module.exports = { montar, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+module.exports = { montar, CATALOGO, catalogoVitrine, resumoContrato, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };

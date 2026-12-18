@@ -1,7 +1,7 @@
 // Time de agentes · Modo monitor: página pública, sem login, para ficar aberta num monitor da equipe.
 // Especificação: painel-monitor-spec.md (aprovada pelo dono em 16/12/2026), com as respostas de
-// 16/12/2026: atividade na vitrine continua ligada; os dois tamanhos (1920×1080 e 1366×768);
-// backlog de mais de um projeto somado.
+// 16/12/2026, e docs/design/monitor-horas (proposta v4, Opção A, e contrato v2, seção 3.8), aprovados
+// em 18/12/2026: catálogo lido da vitrine, 10 posições fixas, faixa "Últimos 30 dias".
 //
 // Regras desta página:
 // - lê só a função pública time_agentes_api.vitrine(), com a chave publicável de config.js, por
@@ -9,8 +9,10 @@
 // - não grava nem lê nada em localStorage, sessionStorage, cookies, IndexedDB ou cache; nunca
 //   toca a chave da sessão da gestão (ta-gestao). Tudo fica na memória da aba;
 // - nada de pessoa: a vitrine não devolve, e a página não inventa;
+// - a lista de agentes vem da vitrine (catalogo); a página não guarda lista de reserva;
 // - todo dado do banco entra como texto (textContent / append de string); nenhum innerHTML
-//   (a política de conteúdo recusa, por Trusted Types);
+//   (a política de conteúdo recusa, por Trusted Types). Código de agente só vai para atributo
+//   (data-agente) depois de conferido pelo formato;
 // - leitura a cada 30 s, contados do fim da anterior, com 10 s de limite; leituras extras quando a
 //   aba volta a ficar visível, quando a rede volta e às 0h00min30s; recarga da página às 4h.
 (function () {
@@ -22,25 +24,15 @@
   const CFG = window.TA_CONFIG;
   const URL_RPC = CFG.url + '/rest/v1/rpc/vitrine';
   const CICLO_MS = 30000, LIMITE_MS = 10000, SEM_CONEXAO_MS = 2 * 60000, ANTIGO_MS = 5 * 60000;
-
-  // ---------------------------------------------------------------------
-  // Catálogo na ordem do fluxo de trabalho. CÓPIA da lista AGENTES de docs/app.js (código, nome e
-  // linha de apoio; o fator de horas fica só lá). Mudar as duas juntas: o teste
-  // testes-tela/monitor.spec.js confere que são iguais. Código do QA: qa-revisor.
-  // ---------------------------------------------------------------------
-  const AGENTES = [
-    ['product-owner', 'Product Owner', 'Escreve os requisitos'],
-    ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises'],
-    ['go-to-market', 'Go-to-market', 'Cliente, preço e funil'],
-    ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs'],
-    ['ux-ui', 'UX/UI', 'Desenha as telas e o visual'],
-    ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes'],
-    ['dev-frontend', 'Dev Frontend', 'Constrói as telas'],
-    ['qa-revisor', 'QA', 'Confere contra os requisitos'],
-    ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais'],
-    ['devops', 'DevOps', 'Esteira: verifica o PR e publica']
-  ].map(([codigo, nome, apoio]) => Object.freeze({ codigo, nome, apoio }));
-  const CODIGOS = new Set(AGENTES.map(a => a.codigo));
+  // grade 5×2: dez posições fixas (proposta v4, "Novos agentes")
+  const POSICOES = 10;
+  // troca de ocupante: 0,3 s para sair e 0,3 s para entrar (o "entrar" é a transição do CSS)
+  const TROCA_MS = 300;
+  // mesma regra da gestão para mostrar o percentual de concluídas
+  const MIN_TERMINADAS_PCT = 10;
+  // formato do código do agente (contrato, 2.2): o mesmo do banco e da função ta-aviso
+  const RE_CODIGO = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
+  const codigoValido = c => typeof c === 'string' && c.length >= 2 && c.length <= 40 && RE_CODIGO.test(c);
 
   // ---------------------------------------------------------------------
   // Datas e números, sempre em America/Sao_Paulo (o servidor conta "hoje" nesse fuso)
@@ -73,6 +65,29 @@
     if (s === 0) s = 86400;
     return Math.max(1000, s * 1000 - agora.getMilliseconds());
   }
+  // Duração no formato da gestão (fDur de app.js): "45 s", "52 min", "13 h 38 min"; 100 h ou mais: "523 h".
+  function fDur(seg) {
+    const s = Math.max(0, Math.round(Number(seg) || 0));
+    if (s === 0) return '0 min';
+    if (s < 60) return s + ' s';
+    const min = Math.floor(s / 60);
+    if (min < 60) return min + ' min';
+    const hh = Math.floor(min / 60), mm = min % 60;
+    if (hh >= 100) return fN.format(hh) + ' h';
+    return hh + ' h ' + String(mm).padStart(2, '0') + ' min';
+  }
+  // A mesma duração por extenso, para o leitor de tela não ler "h" como letra
+  function fDurExtenso(seg) {
+    const s = Math.max(0, Math.round(Number(seg) || 0));
+    const pl = (n, um, varios) => fN.format(n) + ' ' + (n === 1 ? um : varios);
+    if (s === 0) return '0 minutos';
+    if (s < 60) return pl(s, 'segundo', 'segundos');
+    const min = Math.floor(s / 60);
+    if (min < 60) return pl(min, 'minuto', 'minutos');
+    const hh = Math.floor(min / 60), mm = min % 60;
+    if (hh >= 100 || !mm) return pl(hh, 'hora', 'horas');
+    return pl(hh, 'hora', 'horas') + ' e ' + pl(mm, 'minuto', 'minutos');
+  }
 
   // ---------------------------------------------------------------------
   // DOM: texto sempre como texto
@@ -102,22 +117,50 @@
     const d = new Date(String(v));
     return isNaN(d.getTime()) ? null : d;
   }
+  // somas dos últimos 30 dias (contrato, 3.5); tipo errado = sem dados
+  function periodo30(p) {
+    if (!objeto(p)) return null;
+    const inteiro = v => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+    if (!['execucoes', 'ok', 'falhou', 'interrompido', 'sem_sinal'].every(k => inteiro(p[k]))) return null;
+    const ouNulo = v => (inteiro(v) ? v : null);
+    return { execucoes: Math.floor(p.execucoes), ok: Math.floor(p.ok), falhou: Math.floor(p.falhou), interrompido: Math.floor(p.interrompido),
+      sem_sinal: Math.floor(p.sem_sinal), com_duracao: num(p.com_duracao), duracao_seg: ouNulo(p.duracao_seg),
+      estimativa_seg: ouNulo(p.estimativa_seg), sem_fator: p.sem_fator === true };
+  }
   // Confere a forma da resposta e fica só com o que a tela usa (projetos[].itens não é usado).
+  // Sem catalogo (ou com catalogo que não é lista): fora do contrato, tratado como leitura que falhou.
   function normalizar(j) {
-    if (!objeto(j) || !Array.isArray(j.projetos)) throw new Error('resposta fora do contrato');
+    if (!objeto(j) || !Array.isArray(j.projetos) || !Array.isArray(j.catalogo)) throw new Error('resposta fora do contrato');
     const projetos = lista(j.projetos).map(p => {
       const n = objeto(p.numeros) ? p.numeros : {};
       return { nome: String(p.nome != null ? p.nome : (p.id != null ? p.id : '')), copia_em: dataOuNulo(p.copia_em),
         numeros: { abertos: num(n.abertos), prioridade_1: num(n.prioridade_1), concluidos: num(n.concluidos) } };
     });
+    // item aceito só com código no formato e nome em texto; o resto é ignorado
+    const vistos = new Set();
+    const catalogo = lista(j.catalogo).filter(x => codigoValido(x.codigo) && typeof x.nome === 'string' && !vistos.has(x.codigo) && vistos.add(x.codigo))
+      .map(x => Object.freeze({ codigo: x.codigo, nome: x.nome, apoio: typeof x.apoio === 'string' ? x.apoio : '' }));
+    const fluxo = new Map(catalogo.map((a, i) => [a.codigo, i]));
     let ativ = null;
     if (objeto(j.atividade)) {
-      ativ = {
-        agora: lista(j.atividade.agora).map(x => ({ agente: String(x.agente), n: num(x.rodando) })).filter(x => x.n > 0),
-        hoje: lista(j.atividade.hoje).map(x => ({ agente: String(x.agente), n: num(x.execucoes) })).filter(x => x.n > 0)
+      const at = j.atividade;
+      // agora, hoje e ordem_30d com código fora do catálogo: ignorados
+      const por = (arr, campo) => {
+        const m = new Map();
+        lista(arr).forEach(x => { if (fluxo.has(x.agente)) m.set(x.agente, (m.get(x.agente) || 0) + num(x[campo])); });
+        return m;
       };
+      let ordem = null;
+      if (Array.isArray(at.ordem_30d)) {
+        ordem = new Map();
+        at.ordem_30d.forEach(c => { if (fluxo.has(c) && !ordem.has(c)) ordem.set(c, ordem.size); });
+      }
+      const o = objeto(at.outros) ? at.outros : {};
+      ativ = { agora: por(at.agora, 'rodando'), hoje: por(at.hoje, 'execucoes'), outros: { rodando: num(o.rodando), execucoes: num(o.execucoes) },
+        periodo: periodo30(at.periodo_30d), ordem };
     }
-    return { projetos, ativ };
+    const chave = catalogo.map(a => a.codigo + '\u0001' + a.nome + '\u0001' + a.apoio).join('\u0002');
+    return { projetos, catalogo, fluxo, chave, ativ };
   }
 
   function cabecalhos() {
@@ -136,7 +179,9 @@
     tCiclo: null, tSem: null, tAntigo: null,
     recarregarPendente: false,
     situAnterior: '',
-    avisoWake: false
+    avisoWake: false,
+    montada: false,     // as dez posições já foram montadas com um catálogo
+    chaveCatalogo: null // catálogo da última montagem (mudou: monta de novo)
   };
 
   async function ler() {
@@ -153,6 +198,9 @@
       S.dados = d;
       S.ultimoOk = Date.now();
       S.ultimaDeuCerto = true;
+      // a regra das posições roda só com dado novo (não nos redesenhos dos 2 e 5 min)
+      if (!S.montada || d.chave !== S.chaveCatalogo) { posicionar(d, true); S.montada = true; S.chaveCatalogo = d.chave; }
+      else posicionar(d, false);
     } catch (e) {
       S.ultimaDeuCerto = false;
       // o motivo vai para o console, não para a tela (spec, 8.5)
@@ -179,28 +227,90 @@
   }
 
   // ---------------------------------------------------------------------
+  // As dez posições (proposta v4, "Novos agentes: 10 posições fixas")
+  // Prioridade: rodando agora > execuções de hoje > ordem de uso em 30 dias > ordem do fluxo.
+  // Montagem (ao abrir, na recarga das 4h e quando o catálogo muda): os 10 de maior prioridade, na
+  // ordem do fluxo. Depois, a cada leitura, quem está fica no lugar; um agente de fora só entra com
+  // prioridade estritamente maior que a do pior da tela (rodando, hoje e 30 dias; empate fica quem
+  // está), e ocupa a vaga de quem saiu. Com até 10 agentes no catálogo, ninguém troca.
+  // ---------------------------------------------------------------------
+  const posicoes = []; // { li, nm, apoio, sit, n, hoje, a: agente | null, t: troca em andamento }
+  const reduzMovimento = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function comparadores(d) {
+    const at = d.ativ;
+    const rod = a => (at && (at.agora.get(a.codigo) || 0) > 0 ? 1 : 0);
+    const hj = a => (at ? at.hoje.get(a.codigo) || 0 : 0);
+    const pos30 = a => (at && at.ordem ? (at.ordem.has(a.codigo) ? at.ordem.get(a.codigo) : 1e6) : 0);
+    // > 0: a tem mais prioridade que b, pelos critérios 1 a 3
+    const cmp3 = (a, b) => (rod(a) - rod(b)) || (hj(a) - hj(b)) || (pos30(b) - pos30(a));
+    // com o desempate final pela ordem do fluxo (quem vem antes ganha)
+    const cmp = (a, b) => cmp3(a, b) || (d.fluxo.get(b.codigo) - d.fluxo.get(a.codigo));
+    return { cmp3, cmp };
+  }
+
+  function posicionar(d, montar) {
+    const { cmp3, cmp } = comparadores(d);
+    if (montar) {
+      const escolhidos = d.catalogo.slice().sort((a, b) => cmp(b, a)).slice(0, POSICOES)
+        .sort((a, b) => d.fluxo.get(a.codigo) - d.fluxo.get(b.codigo));
+      posicoes.forEach((p, i) => ocupar(p, escolhidos[i] || null, false));
+      return;
+    }
+    let dentro = posicoes.filter(p => p.a).map(p => p.a);
+    const naTela = new Set(dentro.map(a => a.codigo));
+    const fora = d.catalogo.filter(a => !naTela.has(a.codigo)).sort((a, b) => cmp(b, a));
+    const entram = [], saem = new Set();
+    for (const c of fora) {
+      const pior = dentro.slice().sort(cmp)[0];
+      if (!pior || cmp3(c, pior) <= 0) break;
+      dentro = dentro.filter(x => x !== pior).concat([c]);
+      entram.push(c); saem.add(pior.codigo);
+    }
+    // a primeira vaga livre (esquerda para a direita, de cima para baixo) vai para quem tem mais prioridade
+    posicoes.filter(p => p.a && saem.has(p.a.codigo)).forEach((p, i) => ocupar(p, entram[i], true));
+  }
+
+  function ocupar(p, a, animar) {
+    clearTimeout(p.t); p.t = null;
+    p.li.classList.remove('saindo');
+    p.a = a;
+    p.li.hidden = !a;
+    if (a) p.li.setAttribute('data-agente', a.codigo); else p.li.removeAttribute('data-agente');
+    if (animar && !reduzMovimento()) {
+      // o conteúdo some em 0,3 s, troca, e o novo aparece em 0,3 s (sem deslizar e sem selo)
+      p.li.classList.add('saindo');
+      p.t = setTimeout(() => { p.t = null; p.li.classList.remove('saindo'); identidade(p); desenharCartao(p, estadoAtual()); }, TROCA_MS);
+    } else identidade(p);
+  }
+  function identidade(p) {
+    p.nm.replaceChildren(...(p.a ? nomeQuebravel(p.a.nome) : []));
+    p.apoio.textContent = p.a ? p.a.apoio : '';
+  }
+
+  // ---------------------------------------------------------------------
   // Desenho
   // ---------------------------------------------------------------------
-  const cartoes = [];
   function montarGrade() {
     const grade = $('grade');
-    AGENTES.forEach((a, i) => {
+    for (let i = 0; i < POSICOES; i++) {
+      const nm = h('span', { class: 'nm' });
+      const apoio = h('p', { class: 'apoio', 'aria-hidden': 'true' });
       const sit = h('div', { class: 'sit', 'aria-hidden': 'true' });
       const n = h('span', { class: 'n' });
       const hoje = h('span', { class: 'hoje' });
-      const li = h('li', { class: 'ag sem-dado', 'data-agente': a.codigo },
-        h('div', { class: 'nome', 'aria-hidden': 'true' }, h('span', { class: 'ord' }, String(i + 1)), h('span', { class: 'nm' }, nomeQuebravel(a.nome))),
-        h('p', { class: 'apoio', 'aria-hidden': 'true' }, a.apoio),
-        sit,
+      // corte de nome e apoio longos só pelo CSS; o nome inteiro fica no aria-label
+      const li = h('li', { class: 'ag sem-dado' },
+        h('div', { class: 'nome', 'aria-hidden': 'true' }, nm), apoio, sit,
         h('div', { class: 'num', 'aria-hidden': 'true' }, n, hoje));
       grade.append(li);
-      cartoes.push({ a, li, sit, n, hoje });
-    });
+      posicoes.push({ li, nm, apoio, sit, n, hoje, a: null, t: null });
+    }
   }
   // "Segurança/LGPD" e "Dev Backend/DBA": a quebra de linha vai depois da barra, não no meio da palavra
   const nomeQuebravel = nome => nome.split('/').flatMap((p, i) => (i ? ['/', h('wbr'), p] : [p]));
   const traco = () => h('span', { class: 'traco' }, '—');
-  const execucoes = e => e + (e === 1 ? ' execução' : ' execuções');
+  const execucoes = e => fN.format(e) + (e === 1 ? ' execução' : ' execuções');
 
   function estadoAtual() {
     const agora = new Date();
@@ -213,7 +323,54 @@
     // dado antigo que atravessou a meia-noite: os números "hoje" já não são de hoje (spec, 9.3)
     const virada = antigo && dia(agora) !== dia(quando);
     return { agora, fase, conexao, antigo, virada, quando, horaHM: quando ? fHM.format(quando) : '',
-      ativ: ok ? S.dados.ativ : null, projetos: ok ? S.dados.projetos : [] };
+      d: ok ? S.dados : null, ativ: ok ? S.dados.ativ : null, projetos: ok ? S.dados.projetos : [] };
+  }
+
+  function desenharCartao(p, E) {
+    const li = p.li;
+    const ok = E.fase === 'ok';
+    if (!p.a) {
+      // antes da primeira leitura boa: dez posições vazias, "sem dados"
+      if (!S.montada) {
+        if (li.className !== 'ag sem-dado') li.className = 'ag sem-dado';
+        li.setAttribute('aria-label', 'Sem dados.');
+        p.sit.replaceChildren(traco());
+        p.n.textContent = '—'; p.hoje.textContent = '';
+      }
+      return;
+    }
+    const a = p.a, at = E.ativ;
+    const r = at ? at.agora.get(a.codigo) || 0 : 0, e = at ? at.hoje.get(a.codigo) || 0 : 0;
+    let cls = 'ag', sit, n, rotulo;
+    if (!ok || !at) {
+      cls += ' sem-dado'; sit = traco(); n = '—'; rotulo = a.nome + ': sem dados.';
+    } else if (E.antigo) {
+      cls += ' antigo';
+      sit = r ? h('span', { class: 'selo-rodava' }, h('span', { 'aria-hidden': 'true' }, '◌'), 'RODAVA ÀS ' + E.horaHM) : h('span', { class: 'parado' }, 'Parado');
+      n = E.virada ? '—' : fN.format(e);
+      rotulo = a.nome + ': ' + (r ? 'rodava às ' + E.horaHM : 'parado') + (E.virada ? ', sem dados de hoje.' : ', ' + execucoes(e) + ' hoje até ' + E.horaHM + '.');
+    } else {
+      if (r) { cls += ' run'; sit = h('span', { class: 'selo-run' }, h('span', { 'aria-hidden': 'true' }, '●'), 'RODANDO' + (r > 1 ? ' · ' + r : '')); }
+      else sit = h('span', { class: 'parado' }, 'Parado');
+      if (!e) cls += ' zero';
+      n = fN.format(e);
+      rotulo = a.nome + ': ' + (r ? 'rodando agora' + (r > 1 ? ', ' + r + ' execuções ao mesmo tempo' : '') : 'parado') + ', ' + execucoes(e) + ' hoje.';
+    }
+    li.setAttribute('aria-label', rotulo);
+    // durante a troca, o conteúdo antigo termina de sair; o novo é desenhado no fim dela
+    if (p.t) return;
+    if (li.className !== cls) li.className = cls;
+    p.sit.replaceChildren(sit);
+    if (p.n.textContent !== n) p.n.textContent = n;
+    const hj = n === '—' ? '' : 'hoje';
+    if (p.hoje.textContent !== hj) p.hoje.textContent = hj;
+  }
+
+  // agentes do catálogo que estão rodando e não ocupam nenhuma das dez posições (contrato, 3.8)
+  function rodandoForaDaTela(d) {
+    if (!d.ativ) return 0;
+    const naTela = new Set(posicoes.filter(p => p.a).map(p => p.a.codigo));
+    return d.catalogo.filter(a => (d.ativ.agora.get(a.codigo) || 0) > 0 && !naTela.has(a.codigo)).length;
   }
 
   function desenhar() {
@@ -248,55 +405,27 @@
       h('div', null, h('strong', null, 'Dados de ' + E.horaHM + '. Podem não ser os de agora.'))));
     $('area-agentes').classList.toggle('com-faixa', fx.childElementCount > 0);
 
-    // os dez cartões, atualizados no lugar (sem piscar os que não mudaram)
-    const agora = new Map(), hoje = new Map();
-    if (ok && E.ativ) {
-      E.ativ.agora.forEach(x => agora.set(x.agente, (agora.get(x.agente) || 0) + x.n));
-      E.ativ.hoje.forEach(x => hoje.set(x.agente, (hoje.get(x.agente) || 0) + x.n));
-    }
-    cartoes.forEach(c => {
-      const r = agora.get(c.a.codigo) || 0, e = hoje.get(c.a.codigo) || 0;
-      let cls = 'ag', sit, n, rotulo;
-      if (!ok || !E.ativ) {
-        cls += ' sem-dado'; sit = traco(); n = '—'; rotulo = c.a.nome + ': sem dados.';
-      } else if (E.antigo) {
-        cls += ' antigo';
-        sit = r ? h('span', { class: 'selo-rodava' }, h('span', { 'aria-hidden': 'true' }, '◌'), 'RODAVA ÀS ' + E.horaHM) : h('span', { class: 'parado' }, 'Parado');
-        n = E.virada ? '—' : fN.format(e);
-        rotulo = c.a.nome + ': ' + (r ? 'rodava às ' + E.horaHM : 'parado') + (E.virada ? ', sem dados de hoje.' : ', ' + execucoes(e) + ' hoje até ' + E.horaHM + '.');
-      } else {
-        if (r) { cls += ' run'; sit = h('span', { class: 'selo-run' }, h('span', { 'aria-hidden': 'true' }, '●'), 'RODANDO' + (r > 1 ? ' · ' + r : '')); }
-        else sit = h('span', { class: 'parado' }, 'Parado');
-        if (!e) cls += ' zero';
-        n = fN.format(e);
-        rotulo = c.a.nome + ': ' + (r ? 'rodando agora' + (r > 1 ? ', ' + r + ' execuções ao mesmo tempo' : '') : 'parado') + ', ' + execucoes(e) + ' hoje.';
-      }
-      if (c.li.className !== cls) c.li.className = cls;
-      c.li.setAttribute('aria-label', rotulo);
-      c.sit.replaceChildren(sit);
-      if (c.n.textContent !== n) c.n.textContent = n;
-      const hj = n === '—' ? '' : 'hoje';
-      if (c.hoje.textContent !== hj) c.hoje.textContent = hj;
-    });
+    // as dez posições, atualizadas no lugar (sem piscar as que não mudaram)
+    posicoes.forEach(p => desenharCartao(p, E));
 
     // totais
     const tot = $('totais');
     tot.replaceChildren();
     tot.className = 'totais' + (E.antigo ? ' antigo' : '');
     const grupos = [];
-    if (ok && E.ativ) grupos.push(grupoHoje(E, agora, hoje));
+    if (ok && E.ativ) grupos.push(grupoHoje(E));
     if (ok && E.projetos.length) grupos.push(grupoBacklog(E.projetos));
     if (ok && !grupos.length) tot.append(h('p', { class: 'nada' }, 'Nada publicado na vitrine agora.'));
     if (grupos.length === 1) tot.classList.add('um');
     tot.append(...grupos);
 
+    desenharTrinta(E);
+
     // rodapé
     const rod = $('rodape');
-    rod.replaceChildren(h('span', null, 'Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.'));
-    if (ok && E.ativ) {
-      const fora = E.ativ.hoje.filter(x => !CODIGOS.has(x.agente)).reduce((s, x) => s + x.n, 0);
-      if (fora) rod.append(h('span', { class: 'fora' }, 'Os totais incluem ' + execucoes(fora) + ' de agente que não está nesta tela.'));
-    }
+    rod.replaceChildren(h('span', null, 'Só números, sem nomes de pessoas. “Hoje” conta pela hora de início da execução, no horário de Brasília.'),
+      h('span', null, 'Squad humana: estimativa, duração × fator de cada papel.'));
+    if (ok && E.ativ && E.ativ.outros.execucoes) rod.append(h('span', { class: 'fora' }, 'Os totais incluem ' + execucoes(E.ativ.outros.execucoes) + ' de agente que não está no catálogo.'));
     if (S.avisoWake) rod.append(h('span', null, 'Este navegador pode deixar a tela apagar: ajuste a energia do computador.'));
     const dir = h('span', { class: 'dir' });
     if (ok && E.ativ && !E.projetos.length) dir.append('Backlog: nenhum projeto na vitrine pública. · ');
@@ -306,22 +435,29 @@
 
   function cartaoTotal(rotulo, valor, compl, opc) {
     opc = opc || {};
-    const v = h('span', { class: 'v' + (opc.zero ? ' zero' : '') }, opc.ponto ? h('span', { class: 'ponto', 'aria-hidden': 'true' }, '●') : null, valor);
-    return h('div', { class: 'tot' }, h('dt', null, rotulo), h('dd', null, v, h('span', { class: 'c' }, compl)));
+    const v = h('span', { class: 'v' + (opc.zero ? ' zero' : '') }, valor);
+    return h('div', { class: 'tot' }, h('dt', null, rotulo), h('dd', null, v, h('span', { class: 'c' + (opc.classeC ? ' ' + opc.classeC : '') }, compl)));
   }
-  function grupoHoje(E, agora, hoje) {
-    const rod = [...agora.values()].reduce((s, n) => s + n, 0), agRod = agora.size;
-    const exec = [...hoje.values()].reduce((s, n) => s + n, 0);
-    const usados = AGENTES.filter(a => hoje.get(a.codigo)).length;
+  function grupoHoje(E) {
+    const d = E.d, at = E.ativ, T = d.catalogo.length;
+    const exec = [...at.hoje.values()].reduce((s, n) => s + n, 0) + at.outros.execucoes;
+    const usados = d.catalogo.filter(a => at.hoje.get(a.codigo)).length;
     let titulo = 'Hoje · ' + dataCab(E.quando);
     if (E.antigo) titulo += ' · dados de ' + E.horaHM;
     if (E.virada) titulo = 'Hoje · sem dados de hoje (último: ' + semana(E.quando).toLowerCase() + ', ' + fDM.format(E.quando) + ', ' + E.horaHM + ')';
-    const rotRod = E.antigo ? 'Rodando às ' + E.horaHM : 'Rodando agora';
+    // total do time: até 10, como antes ("6 de 10"); acima, "15 no time · 10 na tela" ou "● N rodando fora da tela"
+    let compl = usados || E.virada ? 'dos agentes desta tela' : 'Nenhum ainda', classeC = null;
+    if (T > POSICOES) {
+      const fora = E.antigo ? 0 : rodandoForaDaTela(d);
+      if (fora) {
+        classeC = 'fora-tela';
+        compl = [h('span', { 'aria-hidden': 'true' }, '● '), h('span', { 'aria-hidden': 'true' }, fora + ' rodando fora da tela'),
+          h('span', { class: 'sr' }, fora + (fora === 1 ? ' agente' : ' agentes') + ' rodando fora da tela')];
+      } else compl = T + ' no time · ' + POSICOES + ' na tela';
+    }
     return h('div', { class: 'grupo', 'aria-label': titulo }, h('h2', null, titulo), h('dl', null,
-      cartaoTotal(rotRod, fN.format(rod), rod ? 'em ' + agRod + (agRod === 1 ? ' agente' : ' agentes') : 'Nenhum agente rodando', { ponto: rod > 0 && !E.antigo, zero: !rod }),
-      cartaoTotal('Execuções hoje', E.virada ? '—' : fN.format(exec), 'desde 0h, horário de Brasília', { zero: !exec && !E.virada }),
-      cartaoTotal('Agentes usados hoje', E.virada ? '—' : [String(usados), h('span', { class: 'de' }, ' de ' + AGENTES.length)],
-        usados || E.virada ? 'dos agentes desta tela' : 'Nenhum ainda', { zero: !usados && !E.virada })));
+      cartaoTotal('Execuções hoje', E.virada ? '—' : fN.format(exec), 'desde 0h, de todos os agentes', { zero: !exec && !E.virada }),
+      cartaoTotal('Agentes usados hoje', E.virada ? '—' : [String(usados), h('span', { class: 'de' }, ' de ' + T)], compl, { zero: !usados && !E.virada, classeC })));
   }
   function grupoBacklog(projs) {
     const comCopia = projs.filter(p => p.copia_em), semCopia = projs.filter(p => !p.copia_em);
@@ -345,6 +481,54 @@
       cartaoTotal('Abertos', vazio ? '—' : fN.format(soma('abertos')), 'aberto, andamento ou aguardando'),
       cartaoTotal('Prioridade 1', vazio ? '—' : fN.format(soma('prioridade_1')), 'dos abertos'),
       cartaoTotal('Concluídos', vazio ? '—' : fN.format(soma('concluidos')), 'no total')), linha);
+  }
+
+  // Faixa "Últimos 30 dias" (proposta v4, Opção A): cinco blocos, lidos da foto do servidor.
+  // opc: sem (traço apagado), zero (número apagado), falado (texto por extenso para o leitor de tela)
+  function bloco(rotulo, valor, compl, opc) {
+    opc = opc || {};
+    const oculto = opc.falado ? 'true' : null;
+    return h('div', { class: 'bl' }, h('dt', null, rotulo), h('dd', null,
+      h('span', { class: 'v' + (opc.sem ? ' sem' : '') + (opc.zero ? ' zero' : ''), 'aria-hidden': oculto }, valor),
+      h('span', { class: 'c', 'aria-hidden': oculto }, compl),
+      opc.falado ? h('span', { class: 'sr' }, opc.falado) : null));
+  }
+  function desenharTrinta(E) {
+    const sec = $('trinta');
+    const p = E.fase === 'ok' && E.ativ ? E.ativ.periodo : null;
+    sec.className = 'trinta' + (p && E.antigo ? ' antigo' : '');
+    const per = p && E.antigo
+      ? h('h2', { class: 'per' }, h('span', null, '30 dias'), ' ', h('span', null, 'até ' + E.horaHM))
+      : h('h2', { class: 'per' }, h('span', null, 'Últimos'), ' ', h('span', null, '30 dias'));
+    const R = ['Execuções', 'Concluídas', 'Não concluídas', 'Horas de trabalho dos agentes', 'Horas de uma squad humana'];
+    let blocos;
+    if (!p) {
+      // carregando, falha, atividade desligada ou servidor ainda sem esses números
+      blocos = R.map(r => bloco(r, '—', 'sem dados', { sem: true }));
+    } else if (p.execucoes === 0) {
+      blocos = [bloco(R[0], '0', 'Nenhuma no período', { zero: true }), bloco(R[1], '0', '—', { zero: true }), bloco(R[2], '0', 'Nenhuma', { zero: true }),
+        bloco(R[3], '0 min', '—', { zero: true, falado: '0 minutos' }), bloco(R[4], '0 min', 'Estimativa', { zero: true, falado: '0 minutos, estimativa' })];
+    } else {
+      const nao = p.falhou + p.interrompido + p.sem_sinal, terminadas = p.ok + nao;
+      const complOk = terminadas >= MIN_TERMINADAS_PCT ? Math.round(p.ok * 100 / terminadas) + '% das que terminaram' : 'Das ' + terminadas + ' que terminaram';
+      // horas null com execuções no período: menos de 10 concluídas (a página não refaz a conta)
+      let horas, squad;
+      if (p.duracao_seg === null) horas = bloco(R[3], '—', 'Aparece após 10 concluídas', { sem: true, falado: 'aparecem após 10 execuções concluídas' });
+      else {
+        const media = p.com_duracao ? p.duracao_seg / p.com_duracao : null;
+        horas = bloco(R[3], fDur(p.duracao_seg), media === null ? '—' : 'Média de ' + fDur(media) + ' por execução',
+          { falado: fDurExtenso(p.duracao_seg) + (media === null ? '' : ', média de ' + fDurExtenso(media) + ' por execução') });
+      }
+      if (p.estimativa_seg === null) squad = bloco(R[4], '—', 'Estimativa · após 10 concluídas', { sem: true, falado: 'aparecem após 10 execuções concluídas' });
+      else {
+        const c = p.sem_fator ? 'Estimativa · exclui papéis sem fator' : 'Estimativa';
+        squad = bloco(R[4], fDur(p.estimativa_seg), c, { falado: fDurExtenso(p.estimativa_seg) + ', ' + c.replace(' · ', ', ').toLowerCase() });
+      }
+      blocos = [bloco(R[0], fN.format(p.execucoes), 'de todos os agentes'), bloco(R[1], fN.format(p.ok), complOk, { zero: !p.ok }),
+        bloco(R[2], fN.format(nao), nao ? 'Falhou ' + p.falhou + ' · Interrompidas ' + p.interrompido + ' · Sem sinal ' + p.sem_sinal : 'Nenhuma', { zero: !nao }),
+        horas, squad];
+    }
+    sec.replaceChildren(per, h('dl', null, blocos));
   }
 
   // ---------------------------------------------------------------------

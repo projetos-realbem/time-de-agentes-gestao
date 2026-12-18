@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup · Gestão: agente ainda não cadastrado e papel sem fator</title>
+<!-- Protótipo estático de referência (docs/design/monitor-horas/proposta.md, seção "Gestão: agente não cadastrado e papel sem fator").
+     Não é código do produto. Dados fictícios. Tokens, medidas e componentes copiados de docs/app.css
+     (faixa, fileira .f7, cartão .num, cartão de agente .ag, abas, barra do topo). -->
+<style>
+/* ---------- tokens de docs/app.css, por tema (aqui por classe, para mostrar os dois lado a lado) ---------- */
+.claro{
+  --bg:#FFFFFF;--surface:#F5F6F8;--border:#D3D8DF;--text:#1B1F24;--text-2:#4A525C;
+  --primary:#121264;--on-primary:#FFFFFF;--focus:#121264;
+  --bg-page:#F3F5F8;--shadow-card:0 1px 2px rgba(16,24,40,.06),0 4px 16px rgba(16,24,40,.06);
+  --danger:#A32D2D;--danger-bg:#FBEAEA;--warn:#6B4E00;--warn-bg:#FFF4D6;
+  --ok:#1E6B3A;--ok-bg:#E6F4EA;--info-bg:#E8F0FB;--run:#006B70;--run-bg:#E0F4F4;
+  color-scheme:light;
+}
+.escuro{
+  --bg:#16181C;--surface:#1F2228;--border:#3A3F47;--text:#E8EAED;--text-2:#AEB4BD;
+  --primary:#A5A5F5;--on-primary:#0E0E2E;--focus:#A5A5F5;
+  --bg-page:#0F1114;--shadow-card:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.35);
+  --danger:#F07070;--danger-bg:#3A1E1E;--warn:#F2C94C;--warn-bg:#2E2614;
+  --ok:#6BCB8B;--ok-bg:#16301F;--info-bg:#1A2638;--run:#5FD4D9;--run-bg:#123033;
+  color-scheme:dark;
+}
+:root{--fonte:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r-pequeno:6px;--r-grande:10px;--e1:4px;--e2:8px;--e3:12px;--e4:16px;--e5:24px;--e6:32px;--toque:44px;--novo:#D6249F}
+*{box-sizing:border-box}
+html,body{margin:0;font:15px/1.5 var(--fonte)}
+body{background:#E9ECF1;color:#1B1F24}
+
+/* ---------- moldura do documento (só do mockup) ---------- */
+.doc{max-width:1280px;margin:0 auto;padding:24px}
+.doc>h1{font-size:26px;margin:0 0 6px}
+.doc>p,.doc li{max-width:1100px}
+.doc h2.sec{font-size:21px;margin:48px 0 6px}
+.doc h3.sec{font-size:17px;margin:28px 0 6px}
+.leg{font-size:14px;color:#3A424C;margin:8px 0 0;max-width:1100px}
+.leg li{margin:2px 0}
+.nota-doc{border:1px solid #B88A00;background:#FFF4D6;border-radius:8px;padding:12px 16px;margin:16px 0 8px;font-size:14px}
+.chave-novo{display:inline-block;width:22px;height:12px;border:2px dashed var(--novo);vertical-align:middle;margin-right:4px}
+.novo{outline:2px dashed var(--novo);outline-offset:3px}
+.quadro{border:1px solid #9AA3AE;border-radius:6px;overflow:hidden;background:var(--bg-page);color:var(--text)}
+.quadro.cel{width:375px}
+.lado{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
+.lado>div{flex:1 1 520px;min-width:0}
+.lado .rot{font-size:13px;font-weight:600;color:#4A525C;margin:0 0 6px}
+table.textos{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+table.textos th,table.textos td{border:1px solid #C9CFD8;padding:8px 10px;text-align:left;vertical-align:top}
+table.textos th{background:#F5F6F8}
+table.textos code{font-family:var(--mono);font-size:13px}
+
+/* ---------- componentes copiados de docs/app.css ---------- */
+.quadro *{overflow-wrap:anywhere}
+.quadro :focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.quadro h1{font-size:28px;margin:0 0 var(--e1)}
+.quadro h2{font-size:17px;margin:0 0 var(--e2)}
+.quadro p{margin:0 0 var(--e3)}
+.mono{font-family:var(--mono)}.muted{color:var(--text-2)}.small{font-size:13px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--e2) var(--e4);padding:10px var(--e4);background:var(--surface);border-bottom:1px solid var(--border)}
+.top .marca{display:flex;align-items:center;gap:var(--e3);font-weight:600}
+.logo-x{height:25px;width:110px;border:1px dashed var(--text-2);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--text-2);font-weight:400}
+.top .divisoria{width:1px;height:20px;background:var(--border)}
+.top nav{display:flex;gap:var(--e1)}
+.top nav a{padding:10px var(--e3);border-radius:var(--r-pequeno);text-decoration:none;color:var(--text);min-height:var(--toque);display:inline-flex;align-items:center}
+.top nav a[aria-current=page]{background:var(--bg);box-shadow:inset 0 -2px 0 var(--primary)}
+.top .quem{margin-left:auto;display:flex;align-items:center;gap:var(--e3)}
+.cel .top nav{order:3;width:100%}.cel .top .email{display:none}.cel .logo-x{height:22px;width:90px}
+main{max-width:1200px;margin:0 auto;padding:var(--e5) var(--e4) var(--e6)}
+.cel main{padding:var(--e4) var(--e4) var(--e5)}
+.cel .quadro h1,.cel h1{font-size:22px}
+.btn{min-height:var(--toque);padding:0 var(--e4);border-radius:var(--r-pequeno);border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:var(--e2);text-decoration:none}
+.btn.discreto{border-color:transparent;background:transparent;color:var(--primary)}
+.campo{display:flex;flex-direction:column;gap:var(--e1);margin:0;min-width:200px}
+.campo label{font-weight:600}
+.campo select{min-height:var(--toque);padding:var(--e2) var(--e3);border:1px solid var(--border);border-radius:var(--r-pequeno);background:var(--bg);color:var(--text);font:inherit}
+.abas{display:flex;flex-wrap:wrap;gap:var(--e1);border-bottom:1px solid var(--border);margin:var(--e4) 0}
+.abas button{min-height:var(--toque);padding:0 14px;border:0;background:none;font:inherit;color:var(--text-2);cursor:pointer;border-bottom:3px solid transparent}
+.abas button[aria-selected=true]{color:var(--text);border-bottom-color:var(--primary);font-weight:600}
+.cab-vg{margin-bottom:var(--e4)}
+.controle{display:flex;flex-wrap:wrap;gap:var(--e2) var(--e4);align-items:flex-end;margin-bottom:var(--e3)}
+.controle .quando{margin:0;align-self:center}
+.faixa{display:flex;gap:10px;padding:var(--e3) 14px;border-radius:var(--r-grande);margin:0 0 var(--e3);align-items:flex-start;background:var(--info-bg);color:var(--text)}
+.faixa.atencao{background:var(--warn-bg);color:var(--warn)}
+.faixa .ic{font-size:18px;line-height:1.3;flex:none}
+.faixa p{margin:0}
+/* novo: a faixa de agente pendente tem mais de um parágrafo, uma lista curta e um comando */
+.faixa .corpo{min-width:0;flex:1}
+.faixa .corpo p+p,.faixa .corpo p+ul,.faixa .corpo ul+p{margin-top:var(--e2)}
+.faixa .pend{list-style:none;margin:var(--e2) 0 0;padding:0;display:flex;flex-direction:column;gap:2px}
+.faixa .pend li{display:flex;flex-wrap:wrap;gap:0 var(--e2)}
+.faixa code{font-family:var(--mono);font-size:13px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:1px 6px}
+.faixa .cmd{display:block;width:max-content;max-width:100%;margin-top:var(--e1);padding:6px 10px;user-select:all}
+/* v2: comando + botão "Copiar" na mesma linha; o botão desce para baixo da caixa quando não cabe */
+.faixa .cmd-linha{display:flex;flex-wrap:wrap;gap:var(--e2);align-items:center;margin-top:var(--e1)}
+.faixa .cmd-linha .cmd{margin:0;padding:10px 10px}
+.faixa .btn{font-size:14px;min-height:var(--toque);padding:0 var(--e3);background:var(--bg);color:var(--text);border-color:var(--border)}
+.faixa .btn.copiado{color:var(--ok);border-color:var(--ok);font-weight:600}
+.faixa .falha-copia{font-size:13px;margin-top:var(--e1)!important}
+.faixa .cmd.selecionado{outline:2px solid var(--focus);outline-offset:1px;background:var(--info-bg)}
+.faixa .pend .btn{min-height:36px;margin-left:auto}
+.faixa .pend li{align-items:center;padding:2px 0}
+.cel .faixa .pend .btn{margin-left:0}
+.estados-btn{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start;margin-top:8px}
+.estados-btn>div{flex:1 1 300px}
+.estados-btn .rot{font-size:13px;font-weight:600;color:var(--text-2);margin:0 0 4px!important}
+.fileira{display:grid;gap:var(--e3);margin:0 0 var(--e3)}
+.fileira.f7{grid-template-columns:repeat(7,minmax(0,1fr))}
+.cel .fileira.f7{grid-template-columns:repeat(2,minmax(0,1fr))}
+.num{background:var(--bg);border:1px solid var(--border);border-radius:var(--r-grande);padding:var(--e3) var(--e4);box-shadow:var(--shadow-card);min-width:0}
+.num dt{font-size:13px;font-weight:600;color:var(--text-2)}
+.num dd{margin:0}
+.num .valor{font-size:28px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}
+.num .valor-texto{font-size:20px;line-height:1.6}
+.num .compl{font-size:13px;color:var(--text-2)}
+.num .c-ok{color:var(--ok)}.num .c-run{color:var(--run)}
+.num .compl .btn.discreto{min-height:var(--toque);padding:0;text-decoration:underline}
+.num .compl .bloco{display:block}
+.titulo-secao{font-size:20px!important;margin:var(--e5) 0 var(--e3)!important}
+.agentes{list-style:none;padding:0;margin:0;display:grid;gap:var(--e3);grid-template-columns:repeat(5,minmax(0,1fr))}
+.ag{display:flex;flex-direction:column;gap:6px;height:100%;padding:var(--e3) 14px;border:1px solid var(--border);border-radius:var(--r-grande);background:var(--bg);box-shadow:var(--shadow-card);text-decoration:none;color:inherit;min-height:56px}
+.ag.rodando{background:var(--run-bg);border-color:var(--run)}
+.ag.zero{color:var(--text-2)}
+.ag .nome{font-weight:600;font-size:17px;line-height:1.3}
+.ag .apoio{font-size:13px;color:var(--text-2)}
+.ag .apoio.pendente{color:var(--warn);font-weight:600}
+.ag dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:var(--e2);margin:var(--e1) 0 0}
+.ag dl>div{display:flex;flex-direction:column;justify-content:space-between;min-width:0}
+.ag dt{font-size:12px;color:var(--text-2);overflow-wrap:normal;line-height:1.3}
+.ag dd{margin:0;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.barra{height:6px;border-radius:3px;background:var(--border);overflow:hidden}
+.barra i{display:block;height:100%;background:var(--primary)}
+.ag .ver{margin-top:auto;align-self:flex-end;font-size:13px;color:var(--primary)}
+.luz{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--run)}
+.luz::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--run)}
+.parado{font-size:13px;color:var(--text-2)}
+.marca-alerta{color:var(--warn)}
+.rodape{max-width:1200px;margin:0 auto;padding:var(--e4);border-top:1px solid var(--border);color:var(--text-2);font-size:13px}
+.omitido{grid-column:1/-1;font-size:13px;color:var(--text-2);border:1px dashed var(--border);border-radius:var(--r-grande);padding:6px 12px;text-align:center}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Gestão · aba Fluxo: agente ainda não cadastrado e papel sem fator</h1>
+<p>Mockup estático, no visual atual da gestão (<code>docs/app.css</code>), com dados fictícios. O contorno tracejado <span class="chave-novo"></span> marca o que é novo e não aparece no produto. Os textos exatos estão na tabela no fim e em <b>proposta.md</b> (seção "Gestão: agente não cadastrado e papel sem fator"). Os códigos <code>suporte</code>, <code>juridico</code>, <code>redator-tecnico</code>, <code>treinamento</code> e <code>conformidade-fiscal</code> são exemplos.</p>
+<div class="nota-doc"><b>Resumo das regras.</b> O aviso é uma faixa amarela de atenção no alto da aba Fluxo, junto das outras faixas de alerta de envio (mesmo componente <code>faixaFixa</code>, tipo <code>atencao</code>), e a aba ganha a marca ⚠ ("Fluxo, com alerta"). <b>Quem vê:</b> todos que veem a aba Fluxo (administradores do painel e gestores da ferramenta), porque o cartão do pendente já aparece para eles. <b>Só o administrador do painel</b> vê o caminho do arquivo e o comando; o gestor vê "avise um administrador do painel", como já acontece com "Avalie trocar a chave de envio". A faixa some sozinha quando não há mais pendente.</div>
+<div class="nota-doc"><b>Versão 2 (18/12, pedido do dono).</b> A primeira versão foi aprovada. Nesta, o contorno tracejado marca só o que entrou agora: <b>a quantidade de execuções de cada pendente</b> ("· 4 execuções", "· 1 execução") e <b>o botão "Copiar"</b> do comando de descarte, só para o administrador, com a confirmação "✓ Copiado" e o plano B quando a cópia falha.</div>
+
+<!-- ============================================================ CENA 1 ============================================================ -->
+<h2 class="sec">1. Administrador do painel, 1 agente pendente (computador, tema claro)</h2>
+<div class="quadro claro">
+  <header class="top">
+    <div class="marca"><span class="logo-x">logo</span><span class="divisoria" aria-hidden="true"></span><span>Time de agentes</span></div>
+    <nav aria-label="Principal"><a href="#" aria-current="page">Visão geral</a><a href="#">Administração</a></nav>
+    <div class="quem"><span class="email small muted">gestora@exemplo.com.br</span><button type="button" class="btn discreto">Sair</button></div>
+  </header>
+  <main>
+    <div class="cab-vg"><h1>Visão geral</h1><p class="muted">Uso dos agentes do plugin nas máquinas com o envio ligado.</p></div>
+    <div role="tablist" class="abas" aria-label="Vistas da visão geral">
+      <button type="button" role="tab" aria-selected="false">Backlog</button>
+      <button type="button" role="tab" aria-selected="true" aria-label="Fluxo, com alerta">Fluxo<span aria-hidden="true" class="marca-alerta"> ⚠</span></button>
+      <button type="button" role="tab" aria-selected="false">Registro</button>
+    </div>
+    <div class="controle">
+      <div class="campo"><label for="p1">Período</label><select id="p1"><option>Últimos 30 dias</option></select></div>
+      <button type="button" class="btn">Atualizar</button>
+      <p class="small muted quando">Atualizado às 15:40:12</p>
+    </div>
+    <div class="faixa"><span class="ic" aria-hidden="true">ℹ</span><div><p>Estes registros vêm das máquinas sem prova de autoria; não servem para atribuir um fato a uma pessoa.</p></div></div>
+
+    <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+      <p><strong>Agente ainda não cadastrado: <code>suporte</code>.</strong> Apareceu em 18/12, 09:12<span class="novo"> · 4 execuções</span>. As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas.</p>
+      <p><strong>Para cadastrar:</strong> inclua o código no arquivo <code>time_agentes/catalogo_agentes.sql</code>, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele.</p>
+      <p><strong>Se o código for um engano,</strong> descarte no SQL Editor. Isso apaga as execuções guardadas dele.</p>
+      <div class="cmd-linha"><code class="cmd" id="cmd-1">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn novo" aria-label="Copiar o comando que descarta suporte" data-foco="copiar-suporte">Copiar</button></div>
+      <p class="sr" role="status"></p>
+    </div></div>
+    <p class="leg" style="margin:-4px 0 12px">A faixa inteira já existia na versão anterior; o contorno marca só o que entrou agora: a quantidade de execuções e o botão "Copiar".</p>
+
+    <section aria-labelledby="t1"><h2 id="t1" class="sr">Números da atividade</h2>
+    <dl class="fileira f7">
+      <div class="num"><dt>Agentes no time</dt><dd class="valor">10</dd><dd class="compl">9 usados no período</dd></div>
+      <div class="num"><dt>Rodando agora</dt><dd class="valor">1</dd><dd class="compl c-run"><span aria-hidden="true">● </span>Em 1 agente</dd></div>
+      <div class="num"><dt>Execuções</dt><dd class="valor">106</dd><dd class="compl">Nos últimos 30 dias</dd></div>
+      <div class="num"><dt>Concluídas</dt><dd class="valor">99</dd><dd class="compl">95% das que terminaram</dd></div>
+      <div class="num"><dt>Não concluídas</dt><dd class="valor">5</dd><dd class="compl">Falhou 0 · Interrompidas 1 · Sem sinal 4</dd></div>
+      <div class="num"><dt>Horas de trabalho dos agentes</dt><dd class="valor valor-texto">14 h 16 min</dd><dd class="compl">Média de 8 min por execução</dd></div>
+      <div class="num"><dt>Horas de uma squad humana (estimativa)</dt><dd class="valor valor-texto">523 h</dd><dd class="compl"><span class="bloco">Não inclui Cientista de dados e <span class="mono">suporte</span>, sem fator.</span><button type="button" class="btn discreto">Como calculamos</button></dd></div>
+    </dl></section>
+
+    <section><h2 class="titulo-secao">Agentes <span class="muted small">nos últimos 30 dias</span></h2>
+    <ul class="agentes">
+      <li class="omitido">Primeira fileira (Product Owner a UX/UI) omitida no mockup.</li>
+      <li><a class="ag" href="#"><span class="nome">Dev Backend/DBA</span><span class="apoio">Banco, regras de acesso, testes</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>17</dd></div><div><dt>Concluídas</dt><dd>16</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl><div class="barra"><i style="width:89%"></i></div><span class="small">Tempo: 2 h 41 min · média 9 min</span><span class="small">Estimativa de squad humana: 94 h 12 min</span><span class="small">Última: hoje, 11:20</span><span class="ver">Ver as execuções →</span></a></li>
+      <li><a class="ag rodando" href="#"><span class="nome">Dev Frontend</span><span class="apoio">Constrói as telas</span><span class="luz">Rodando</span><dl><div><dt>Execuções</dt><dd>19</dd></div><div><dt>Concluídas</dt><dd>18</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><div class="barra"><i style="width:100%"></i></div><span class="small">Tempo: 2 h 06 min · média 7 min</span><span class="small">Estimativa de squad humana: 106 h 40 min</span><span class="small">Última: hoje, 15:31</span><span class="ver">Ver as execuções →</span></a></li>
+      <li><a class="ag" href="#"><span class="nome">QA</span><span class="apoio">Confere contra os requisitos</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>12</dd></div><div><dt>Concluídas</dt><dd>11</dd></div><div><dt>Não concluídas</dt><dd>1</dd></div></dl><div class="barra"><i style="width:63%"></i></div><span class="small">Tempo: 1 h 22 min · média 7 min</span><span class="small">Estimativa de squad humana: 41 h 05 min</span><span class="small">Última: ontem, 17:01</span><span class="ver">Ver as execuções →</span></a></li>
+      <li><a class="ag" href="#"><span class="nome">Segurança/LGPD</span><span class="apoio">Revisa riscos e dados pessoais</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>6</dd></div><div><dt>Concluídas</dt><dd>6</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><div class="barra"><i style="width:32%"></i></div><span class="small">Tempo: 58 min · média 10 min</span><span class="small">Estimativa de squad humana: 58 h 00 min</span><span class="small">Última: 16/12, 10:04</span><span class="ver">Ver as execuções →</span></a></li>
+      <li><a class="ag" href="#"><span class="nome">DevOps</span><span class="apoio">Esteira: verifica o PR e publica</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>5</dd></div><div><dt>Concluídas</dt><dd>5</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><div class="barra"><i style="width:26%"></i></div><span class="small">Tempo: 31 min · média 6 min</span><span class="small">Estimativa de squad humana: 38 h 45 min</span><span class="small">Última: 15/12, 14:30</span><span class="ver">Ver as execuções →</span></a></li>
+      <li><a class="ag" href="#"><span class="nome mono">suporte</span><span class="apoio pendente"><span aria-hidden="true">⚠ </span>Ainda não cadastrado</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>4</dd></div><div><dt>Concluídas</dt><dd>4</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><div class="barra"><i style="width:21%"></i></div><span class="small">Tempo: 38 min · média 9 min</span><span class="small">Estimativa de squad humana: sem estimativa</span><span class="small">Última: hoje, 15:02</span><span class="ver">Ver as execuções →</span></a></li>
+    </ul></section>
+  </main>
+  <footer class="rodape">Finalidade: gestão da ferramenta Time de agentes. É proibido usar estas informações para avaliar desempenho, jornada ou produtividade de pessoas.</footer>
+</div>
+<h3 class="sec">Botão "Copiar": os três momentos (administrador)</h3>
+<div class="quadro claro"><main style="padding-top:16px;padding-bottom:8px">
+<div class="estados-btn">
+  <div><p class="rot">1. Antes de clicar</p>
+    <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+      <div class="cmd-linha" style="margin:0"><code class="cmd">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn novo">Copiar</button></div>
+    </div></div></div>
+  <div><p class="rot">2. Copiou: "✓ Copiado" por 3 segundos e volta a "Copiar"</p>
+    <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+      <div class="cmd-linha" style="margin:0"><code class="cmd">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn copiado novo"><span aria-hidden="true">✓</span>Copiado</button></div>
+      <p class="sr" role="status">Comando copiado.</p>
+    </div></div></div>
+  <div><p class="rot">3. A cópia falhou: o comando fica selecionado</p>
+    <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+      <div class="cmd-linha" style="margin:0"><code class="cmd selecionado">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn novo">Copiar</button></div>
+      <p class="falha-copia novo" role="status">Não deu para copiar. O comando está selecionado: use Ctrl+C (no Mac, Cmd+C).</p>
+    </div></div></div>
+</div>
+</main></div>
+<ul class="leg">
+  <li><b>Posição:</b> logo à direita da caixa do comando, na mesma linha. Se não couber (celular), desce para baixo da caixa, alinhado à esquerda.</li>
+  <li><b>Texto:</b> "Copiar". Para o leitor de tela, "Copiar o comando que descarta suporte" (<code>aria-label</code>), para não ficar só "Copiar" fora de contexto. Altura de 44 px.</li>
+  <li><b>Depois de copiar:</b> o botão mostra "✓ Copiado" em verde por 3 segundos e volta a "Copiar". O foco continua no botão. Uma região <code>role="status"</code>, que não aparece na tela, anuncia "Comando copiado." uma vez. Não aparece toast: a confirmação fica ao lado de onde a pessoa olha.</li>
+  <li><b>Se a cópia falhar</b> (navegador sem permissão para a área de transferência): o comando é selecionado na caixa, com contorno de foco, e aparece embaixo a frase "Não deu para copiar. O comando está selecionado: use Ctrl+C (no Mac, Cmd+C)." A frase é anunciada e some quando a página redesenha ou a pessoa clica em outro lugar.</li>
+  <li><b>Atualização a cada 30 s:</b> o redesenho não pode apagar o "✓ Copiado" antes dos 3 segundos nem tirar o foco do botão (usar o <code>data-foco</code>, como nos outros botões do Fluxo).</li>
+  <li><b>O gestor não tem botão</b>, porque não vê o comando.</li>
+</ul>
+
+<ul class="leg">
+  <li><b>Onde:</b> no alto da aba Fluxo, depois do aviso de autoria, no mesmo lugar e no mesmo estilo das faixas de alerta de envio que já existem. A aba ganha ⚠, porque o contrato liga <code>atividade_alerta</code> quando há pendente; assim, quem está no Backlog ou no Registro também percebe.</li>
+  <li><b>Ordem entre as faixas:</b> limite geral, teto diário, <b>agente não cadastrado</b>, limite por apelido ou origem, dias sem aviso. Primeiro o que faz perder número, depois o que pede uma ação.</li>
+  <li><b>O comando já vem com o código</b> quando há um pendente só. Ele fica numa caixa própria, com a seleção de um clique (<code>user-select:all</code>), para copiar sem pegar o ponto final da frase.</li>
+  <li><b>Cadastrar vem antes de descartar</b>, porque é o caminho normal. O descarte apaga dados, e a frase diz isso antes do comando.</li>
+  <li><b>Cartão do pendente:</b> no fim da lista de agentes, com o código em fonte mono no lugar do nome e "⚠ Ainda não cadastrado" no lugar da linha de apoio (substitui "Agente fora da lista desta página"). A estimativa fica "sem estimativa". O link "Ver as execuções" continua.</li>
+  <li><b>Horas de uma squad humana:</b> o texto fixo "Sem o Cientista de dados, que não tem fator." vira o texto genérico, montado com a lista <code>estimativa.sem_fator</code>. Os nomes vêm do catálogo; um código pendente aparece como código.</li>
+</ul>
+
+<!-- ============================================================ CENA 2 ============================================================ -->
+<h2 class="sec">2. Gestor da ferramenta (não é administrador), o mesmo pendente</h2>
+<p class="leg" style="margin:0 0 8px">O gestor vê o aviso e o código, mas não o arquivo nem o comando: ele não tem como aplicar nada no SQL Editor.</p>
+<div class="quadro claro"><main style="padding-top:16px;padding-bottom:8px">
+  <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+    <p><strong>Agente ainda não cadastrado: <code>suporte</code>.</strong> Apareceu em 18/12, 09:12<span class="novo"> · 4 execuções</span>. As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas. Para cadastrar ou descartar, avise um administrador do painel.</p>
+  </div></div>
+</main></div>
+
+<!-- ============================================================ CENA 3 ============================================================ -->
+<h2 class="sec">3. Administrador, 5 pendentes: limite atingido, com o sexto recusado</h2>
+<p class="leg" style="margin:0 0 8px">Com 5 pendentes, o recebimento recusa qualquer código novo e conta a recusa (<code>alertas.limite</code> com <code>tipo: "pendente"</code>). O código recusado não é guardado, então a página não tem como mostrá-lo: diz só quantas vezes e quando.</p>
+<div class="quadro claro"><main style="padding-top:16px;padding-bottom:8px">
+  <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+    <p><strong>5 agentes ainda não cadastrados: o limite foi atingido.</strong> Enquanto houver 5, as execuções de qualquer outro agente novo são recusadas e se perdem. Isso já aconteceu 3 vezes nos últimos 7 dias, a última em 18/12, 15:20.</p>
+    <ul class="pend">
+      <li><code>suporte</code><span>apareceu em 18/12, 09:12<span class="novo"> · 4 execuções</span></span><button type="button" class="btn novo" aria-label="Copiar o comando que descarta suporte">Copiar comando</button></li>
+      <li><code>juridico</code><span>apareceu em 17/12, 16:40<span class="novo"> · 2 execuções</span></span><button type="button" class="btn novo" aria-label="Copiar o comando que descarta juridico">Copiar comando</button></li>
+      <li><code>redator-tecnico</code><span>apareceu em 17/12, 10:03<span class="novo"> · 1 execução</span></span><button type="button" class="btn copiado novo" aria-label="Copiar o comando que descarta redator-tecnico"><span aria-hidden="true">✓</span>Copiado</button></li>
+      <li><code>treinamento</code><span>apareceu em 16/12, 14:55<span class="novo"> · 1 execução</span></span><button type="button" class="btn novo" aria-label="Copiar o comando que descarta treinamento">Copiar comando</button></li>
+      <li><code>conformidade-fiscal</code><span>apareceu em 15/12, 08:31<span class="novo"> · 7 execuções</span></span><button type="button" class="btn novo" aria-label="Copiar o comando que descarta conformidade-fiscal">Copiar comando</button></li>
+    </ul>
+    <p>As execuções deles estão guardadas e entram nos números, mas eles não aparecem no Modo monitor e ficam fora da estimativa de horas. Cadastre ou descarte pelo menos um para abrir lugar.</p>
+    <p><strong>Para cadastrar:</strong> inclua os códigos no arquivo <code>time_agentes/catalogo_agentes.sql</code>, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome de cada um.</p>
+    <p><strong>Se algum código for um engano,</strong> descarte no SQL Editor<span class="novo">: "Copiar comando", na linha dele, já copia o comando com o código</span>. Isso apaga as execuções guardadas dele. O formato é este, trocando <code>código</code> por um da lista:<code class="cmd">select time_agentes._pendente_descartar('código');</code></p>
+    <p class="sr" role="status">Comando copiado.</p>
+  </div></div>
+  <p class="leg" style="margin:4px 0 12px"><b>Se a cópia de uma linha falhar:</b> a caixa de baixo passa a mostrar o comando daquele código (<code>select time_agentes._pendente_descartar('redator-tecnico');</code>), já selecionado, e aparece a frase "Não deu para copiar. O comando está selecionado: use Ctrl+C (no Mac, Cmd+C)."</p>
+  <dl class="fileira f7" style="grid-template-columns:repeat(7,minmax(0,1fr))">
+    <div class="num" style="grid-column:7"><dt>Horas de uma squad humana (estimativa)</dt><dd class="valor valor-texto">561 h</dd><dd class="compl"><span class="bloco">Não inclui 4 papéis sem fator.</span><button type="button" class="btn discreto">Como calculamos</button></dd></div>
+  </dl>
+</main></div>
+<ul class="leg">
+  <li><b>Lista:</b> no máximo 5 linhas (o limite do banco), da mais nova para a mais antiga. Código sempre em fonte mono, como texto puro.</li>
+  <li><b>Com 2 ou mais pendentes, um botão por linha:</b> "Copiar comando" copia o comando já com o código daquela linha, e quem copiou não precisa editar nada. O botão fica no fim da linha (no celular, embaixo dela), com 36 px de altura, e o <code>aria-label</code> diz o código ("Copiar o comando que descarta juridico"). A confirmação "✓ Copiado" vale só para a linha clicada (no exemplo, <code>redator-tecnico</code>).</li>
+  <li><b>A caixa com <code>'código'</code> continua</b>, mostrando o formato para quem prefere digitar. Se alguém colar sem trocar, o banco não acha pendente com esse nome e nada é apagado.</li>
+  <li><b>Quantidade de execuções:</b> "· 4 execuções", "· 1 execução". Conta tudo o que está guardado do código (é o que o descarte apaga).</li>
+  <li><b>Com 5 pendentes e nenhuma recusa ainda:</b> a segunda frase vira "Enquanto houver 5, as execuções de qualquer outro agente novo serão recusadas e não ficam guardadas."</li>
+  <li><b>De 2 a 4 pendentes:</b> título "3 agentes ainda não cadastrados." (sem a parte do limite), a mesma lista e as mesmas instruções.</li>
+  <li><b>Recusas antigas com menos de 5 pendentes</b> (alguém já descartou): vira uma frase na faixa "Avisos recusados por excesso de volume", que já existe: "O limite de 5 agentes não cadastrados foi atingido 3 vezes nos últimos 7 dias, a última em 18/12, 15:20." O texto atual ("O limite por pendente…") não serve para esse tipo.</li>
+  <li><b>Squad humana com 4 papéis sem fator</b> (Cientista de dados e três pendentes com execução concluída): a partir de 3, só a contagem, para o cartão não crescer. Os nomes continuam na tabela de "Como calculamos".</li>
+</ul>
+
+<!-- ============================================================ CENA 4 ============================================================ -->
+<h2 class="sec">4. Celular (375 px) e tema escuro</h2>
+<p class="leg" style="margin:0 0 8px">A faixa ocupa a largura toda. O caminho e o comando quebram linha em qualquer ponto (já é a regra da página, <code>overflow-wrap:anywhere</code>), sem rolagem lateral. O tema escuro segue o sistema, como hoje; os tokens de atenção já passam em contraste (<code>--warn</code> sobre <code>--warn-bg</code>: cerca de 7:1 no claro e 9,5:1 no escuro).</p>
+<div class="lado">
+  <div style="flex:0 0 375px"><p class="rot">Celular, tema claro, administrador</p>
+  <div class="quadro claro cel">
+    <header class="top">
+      <div class="marca"><span class="logo-x">logo</span><span class="divisoria" aria-hidden="true"></span><span>Time de agentes</span></div>
+      <div class="quem"><button type="button" class="btn discreto">Sair</button></div>
+      <nav aria-label="Principal"><a href="#" aria-current="page">Visão geral</a><a href="#">Administração</a></nav>
+    </header>
+    <main>
+      <div class="cab-vg"><h1>Visão geral</h1></div>
+      <div role="tablist" class="abas"><button type="button" role="tab" aria-selected="false">Backlog</button><button type="button" role="tab" aria-selected="true">Fluxo<span aria-hidden="true" class="marca-alerta"> ⚠</span></button><button type="button" role="tab" aria-selected="false">Registro</button></div>
+      <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+        <p><strong>Agente ainda não cadastrado: <code>suporte</code>.</strong> Apareceu em 18/12, 09:12<span class="novo"> · 4 execuções</span>. As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas.</p>
+        <p><strong>Para cadastrar:</strong> inclua o código no arquivo <code>time_agentes/catalogo_agentes.sql</code>, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele.</p>
+        <p><strong>Se o código for um engano,</strong> descarte no SQL Editor. Isso apaga as execuções guardadas dele.</p>
+        <div class="cmd-linha"><code class="cmd">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn novo" aria-label="Copiar o comando que descarta suporte">Copiar</button></div>
+      </div></div>
+      <dl class="fileira f7">
+        <div class="num"><dt>Horas de uma squad humana (estimativa)</dt><dd class="valor valor-texto">523 h</dd><dd class="compl"><span class="bloco">Não inclui Cientista de dados e <span class="mono">suporte</span>, sem fator.</span><button type="button" class="btn discreto">Como calculamos</button></dd></div>
+      </dl>
+    </main>
+  </div></div>
+  <div><p class="rot">Computador, tema escuro, administrador</p>
+  <div class="quadro escuro"><main style="padding-top:16px;padding-bottom:8px">
+    <div class="faixa atencao"><span class="ic" aria-hidden="true">⚠</span><div class="corpo">
+      <p><strong>Agente ainda não cadastrado: <code>suporte</code>.</strong> Apareceu em 18/12, 09:12<span class="novo"> · 4 execuções</span>. As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas.</p>
+      <p><strong>Para cadastrar:</strong> inclua o código no arquivo <code>time_agentes/catalogo_agentes.sql</code>, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele.</p>
+      <p><strong>Se o código for um engano,</strong> descarte no SQL Editor. Isso apaga as execuções guardadas dele.</p>
+      <div class="cmd-linha"><code class="cmd">select time_agentes._pendente_descartar('suporte');</code><button type="button" class="btn copiado novo"><span aria-hidden="true">✓</span>Copiado</button></div>
+    </div></div>
+    <ul class="agentes" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+      <li><a class="ag" href="#"><span class="nome">DevOps</span><span class="apoio">Esteira: verifica o PR e publica</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>5</dd></div><div><dt>Concluídas</dt><dd>5</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><span class="small">Estimativa de squad humana: 38 h 45 min</span></a></li>
+      <li><a class="ag" href="#"><span class="nome mono">suporte</span><span class="apoio pendente"><span aria-hidden="true">⚠ </span>Ainda não cadastrado</span><span class="parado">Parado</span><dl><div><dt>Execuções</dt><dd>4</dd></div><div><dt>Concluídas</dt><dd>4</dd></div><div><dt>Não concluídas</dt><dd>0</dd></div></dl><span class="small">Estimativa de squad humana: sem estimativa</span></a></li>
+    </ul>
+  </main></div></div>
+</div>
+
+<!-- ============================================================ TEXTOS ============================================================ -->
+<h2 class="sec">Textos exatos</h2>
+<table class="textos">
+  <thead><tr><th style="width:24%">Situação</th><th>Texto</th></tr></thead>
+  <tbody>
+    <tr><td>Título, 1 pendente</td><td><b>Agente ainda não cadastrado: <code>{código}</code>.</b></td></tr>
+    <tr><td>Título, 2 a 4 pendentes</td><td><b>{N} agentes ainda não cadastrados.</b></td></tr>
+    <tr><td>Título, 5 pendentes</td><td><b>5 agentes ainda não cadastrados: o limite foi atingido.</b></td></tr>
+    <tr><td>Limite, com recusas</td><td>Enquanto houver 5, as execuções de qualquer outro agente novo são recusadas e se perdem. Isso já aconteceu {V} vez(es) nos últimos 7 dias, a última em {dd/mm, hh:mm}.</td></tr>
+    <tr><td>Limite, sem recusas ainda</td><td>Enquanto houver 5, as execuções de qualquer outro agente novo serão recusadas e não ficam guardadas.</td></tr>
+    <tr class="novo"><td>Data e execuções (1 pendente, na frase; 2 ou mais, em cada linha da lista)</td><td>Apareceu em {dd/mm, hh:mm} · {N} execuções. / apareceu em {dd/mm, hh:mm} · {N} execuções<br>No singular: · 1 execução</td></tr>
+    <tr><td>O que acontece (1 / 2 ou mais)</td><td>As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas. / As execuções deles estão guardadas e entram nos números, mas eles não aparecem no Modo monitor e ficam fora da estimativa de horas.</td></tr>
+    <tr><td>Chamada, 5 pendentes</td><td>Cadastre ou descarte pelo menos um para abrir lugar.</td></tr>
+    <tr><td>Cadastrar (só administrador; 1 / 2 ou mais)</td><td><b>Para cadastrar:</b> inclua o código no arquivo <code>time_agentes/catalogo_agentes.sql</code>, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele. / (…) inclua os códigos (…) passam para o nome de cada um.</td></tr>
+    <tr><td>Descartar (só administrador), 1 pendente</td><td><b>Se o código for um engano,</b> descarte no SQL Editor. Isso apaga as execuções guardadas dele.<br><code>select time_agentes._pendente_descartar('{código}');</code></td></tr>
+    <tr><td>Descartar (só administrador), 2 ou mais</td><td><b>Se algum código for um engano,</b> descarte no SQL Editor: "Copiar comando", na linha dele, já copia o comando com o código. Isso apaga as execuções guardadas dele. O formato é este, trocando <code>código</code> por um da lista:<br><code>select time_agentes._pendente_descartar('código');</code></td></tr>
+    <tr class="novo"><td>Botão (só administrador)</td><td>1 pendente: "Copiar", ao lado da caixa do comando. 2 ou mais: "Copiar comando", no fim de cada linha da lista.<br>Leitor de tela: "Copiar o comando que descarta {código}"</td></tr>
+    <tr class="novo"><td>Depois de copiar</td><td>O botão mostra "✓ Copiado" por 3 segundos e volta ao texto anterior. Anúncio (<code>role="status"</code>, fora da tela): "Comando copiado."</td></tr>
+    <tr class="novo"><td>A cópia falhou</td><td>O comando fica selecionado na caixa (com 2 ou mais, a caixa passa a mostrar o comando do código da linha) e aparece, anunciado: "Não deu para copiar. O comando está selecionado: use Ctrl+C (no Mac, Cmd+C)."</td></tr>
+    <tr><td>Gestor (não administrador)</td><td>Para cadastrar ou descartar, avise um administrador do painel.</td></tr>
+    <tr><td>Recusas antigas com menos de 5 pendentes (faixa "Avisos recusados por excesso de volume")</td><td>O limite de 5 agentes não cadastrados foi atingido {V} vez(es) nos últimos 7 dias, a última em {dd/mm, hh:mm}.</td></tr>
+    <tr><td>Cartão do pendente, linha de apoio</td><td>⚠ Ainda não cadastrado (o nome é o código, em fonte mono)</td></tr>
+    <tr><td>Aba com alerta (leitor de tela)</td><td>Fluxo, com alerta</td></tr>
+    <tr><td>Squad humana, sem papel sem fator</td><td>(nada; fica só "Como calculamos")</td></tr>
+    <tr><td>Squad humana, 1 papel sem fator</td><td>Não inclui {Nome}, sem fator.</td></tr>
+    <tr><td>Squad humana, 2 papéis sem fator</td><td>Não inclui {Nome 1} e {Nome 2}, sem fator.</td></tr>
+    <tr><td>Squad humana, 3 ou mais</td><td>Não inclui {N} papéis sem fator.</td></tr>
+  </tbody>
+</table>
+<ul class="leg">
+  <li>Nomes na ordem do catálogo; códigos pendentes depois, em ordem alfabética, como código. Datas no formato que a página já usa (<code>fDMH</code>).</li>
+  <li>Leitor de tela: a faixa não tem <code>role</code>, como as outras faixas do Fluxo, para não ser anunciada a cada 30 s. A marca ⚠ da aba já é lida como "Fluxo, com alerta".</li>
+</ul>
+</div>
+</body>
+</html>
