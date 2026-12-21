@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mockup · Gestão: "Como calculamos" com fator por tipo de entrega</title>
+<!-- Protótipo estático de referência (BL-029, decisão do dono de 21/12/2026: fator por família de entrega).
+     Não é código do produto. Dados fictícios. Tokens e componentes copiados de docs/app.css
+     (janela dialog, tabela, td.n, botões, cartão .num, fileira .f7). O código "suporte" é exemplo. -->
+<style>
+/* ---------- tokens de docs/app.css, por tema (aqui por classe, para mostrar os dois lado a lado) ---------- */
+.claro{
+  --bg:#FFFFFF;--surface:#F5F6F8;--border:#D3D8DF;--text:#1B1F24;--text-2:#4A525C;
+  --primary:#121264;--on-primary:#FFFFFF;--focus:#121264;
+  --bg-page:#F3F5F8;--shadow-card:0 1px 2px rgba(16,24,40,.06),0 4px 16px rgba(16,24,40,.06);
+  --shadow:0 8px 24px rgba(0,0,0,.18);
+  --warn:#6B4E00;--warn-bg:#FFF4D6;--info-bg:#E8F0FB;
+  color-scheme:light;
+}
+.escuro{
+  --bg:#16181C;--surface:#1F2228;--border:#3A3F47;--text:#E8EAED;--text-2:#AEB4BD;
+  --primary:#A5A5F5;--on-primary:#0E0E2E;--focus:#A5A5F5;
+  --bg-page:#0F1114;--shadow-card:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.35);
+  --shadow:0 8px 24px rgba(0,0,0,.5);
+  --warn:#F2C94C;--warn-bg:#2E2614;--info-bg:#1A2638;
+  color-scheme:dark;
+}
+:root{--fonte:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --r-pequeno:6px;--r-grande:10px;--e1:4px;--e2:8px;--e3:12px;--e4:16px;--e5:24px;--e6:32px;--toque:44px;--novo:#D6249F}
+*{box-sizing:border-box}
+html,body{margin:0;font:15px/1.5 var(--fonte)}
+body{background:#E9ECF1;color:#1B1F24}
+
+/* ---------- moldura do documento (só do mockup) ---------- */
+.doc{max-width:1280px;margin:0 auto;padding:24px}
+.doc>h1{font-size:26px;margin:0 0 6px}
+.doc>p,.doc li{max-width:1100px}
+.doc h2.sec{font-size:21px;margin:48px 0 6px}
+.leg{font-size:14px;color:#3A424C;margin:8px 0 0;max-width:1100px}
+.leg li{margin:2px 0}
+.nota-doc{border:1px solid #B88A00;background:#FFF4D6;border-radius:8px;padding:12px 16px;margin:16px 0 8px;font-size:14px}
+.chave-novo{display:inline-block;width:22px;height:12px;border:2px dashed var(--novo);vertical-align:middle;margin-right:4px}
+.novo{outline:2px dashed var(--novo);outline-offset:3px}
+.quadro{border:1px solid #9AA3AE;border-radius:6px;overflow:hidden;color:var(--text);position:relative}
+.lado{display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start}
+.lado>div{flex:1 1 520px;min-width:0}
+.lado .rot{font-size:13px;font-weight:600;color:#4A525C;margin:0 0 6px}
+table.textos{border-collapse:collapse;width:100%;font-size:14px;background:#fff}
+table.textos th,table.textos td{border:1px solid #C9CFD8;padding:8px 10px;text-align:left;vertical-align:top}
+table.textos th{background:#F5F6F8}
+table.textos code{font-family:var(--mono);font-size:13px}
+
+/* ---------- fundo da aba Fluxo, escurecido (como o ::backdrop do dialog) ---------- */
+.fundo{background:var(--bg-page);padding:var(--e5) var(--e4)}
+.vel{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.palco{position:relative;display:flex;justify-content:center;padding:40px 16px 48px}
+
+/* ---------- componentes copiados de docs/app.css ---------- */
+.quadro *{overflow-wrap:anywhere}
+.quadro :focus-visible,.foco{outline:2px solid var(--focus);outline-offset:2px}
+.quadro h2{font-size:17px;margin:0 0 var(--e2)}
+.quadro p{margin:0 0 var(--e3)}
+.mono{font-family:var(--mono)}.muted{color:var(--text-2)}.small{font-size:13px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.btn{min-height:var(--toque);padding:0 var(--e4);border-radius:var(--r-pequeno);border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:var(--e2);text-decoration:none}
+.btn.p{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:600}
+.btn.discreto{border-color:transparent;background:transparent;color:var(--primary)}
+.botoes{display:flex;flex-wrap:wrap;gap:var(--e2);margin-top:var(--e4)}
+.quadro table{width:100%;border-collapse:collapse}
+.quadro th,.quadro td{text-align:left;padding:10px var(--e2);border-bottom:1px solid var(--border);vertical-align:top}
+.quadro td.n,.quadro th.n{text-align:right;font-variant-numeric:tabular-nums}
+.fatores{margin:var(--e3) 0}
+/* dialog do app.css; aqui é uma div para aparecer sem script */
+.janela{border:0;padding:20px;border-radius:var(--r-grande);box-shadow:var(--shadow);width:560px;max-width:calc(100% - 32px);background:var(--bg);color:var(--text);position:relative}
+.cel{width:375px}
+.cel .janela{width:100%;max-width:100%;border-radius:0;min-height:740px}
+.fileira{display:grid;gap:var(--e3);margin:0}
+.f7{grid-template-columns:repeat(7,minmax(0,1fr))}
+.num{background:var(--bg);border:1px solid var(--border);border-radius:var(--r-grande);padding:var(--e3) var(--e4);box-shadow:var(--shadow-card);min-width:0}
+.num dt{font-size:13px;font-weight:600;color:var(--text-2)}
+.num dd{margin:0}
+.num .valor{font-size:28px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums}
+.num .valor-texto{font-size:20px;line-height:1.6}
+.num .compl{font-size:13px;color:var(--text-2)}
+.num .compl .btn.discreto{min-height:var(--toque);padding:0;text-decoration:underline}
+.num .compl .bloco{display:block}
+/* novo: linha de agente não cadastrado na tabela de fatores */
+.fatores .pend-rot{display:block;font-size:13px;color:var(--warn);font-weight:600}
+.fatores .nota-fora{font-size:13px;color:var(--text-2);margin:0}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Gestão · aba Fluxo: "Como calculamos", com fator por tipo de entrega</h1>
+<p>Mockup estático no visual atual da gestão (<code>docs/app.css</code>), com dados fictícios. O contorno tracejado <span class="chave-novo"></span> marca o que muda e não aparece no produto. Os textos exatos estão na tabela no fim.</p>
+<div class="nota-doc"><b>O que muda.</b> (1) Sai a frase falsa "calibrado pela mediana das estimativas manuais do painel antigo". (2) O texto passa a dizer a premissa, que é ordem de grandeza e o que o número não serve para medir. (3) A tabela ganha a coluna <b>Tipo de entrega</b>, e os fatores passam a ser 60, 40 e 50. (4) O Cientista de dados passa a ter fator. (5) Um agente ainda não cadastrado aparece na tabela, sem fator, com uma frase dizendo o que acontece quando ele for cadastrado.<br><b>O que não muda:</b> o botão, o título da janela, a frase da conta, o botão "Fechar", o foco e o texto do cartão "Não inclui …, sem fator."</div>
+
+<!-- ============================================================ CENA 1 ============================================================ -->
+<h2 class="sec">1. Computador, tema claro: todos os agentes cadastrados</h2>
+<div class="quadro claro">
+  <div class="fundo">
+    <dl class="fileira f7">
+      <div class="num"><dt>Agentes no time</dt><dd class="valor">10</dd><dd class="compl">10 usados no período</dd></div>
+      <div class="num"><dt>Rodando agora</dt><dd class="valor">0</dd><dd class="compl">Nenhum agente rodando</dd></div>
+      <div class="num"><dt>Execuções</dt><dd class="valor">106</dd><dd class="compl">Nos últimos 30 dias</dd></div>
+      <div class="num"><dt>Concluídas</dt><dd class="valor">99</dd><dd class="compl">95% das que terminaram</dd></div>
+      <div class="num"><dt>Não concluídas</dt><dd class="valor">5</dd><dd class="compl">Falhou 0 · Interrompidas 1 · Sem sinal 4</dd></div>
+      <div class="num"><dt>Horas de trabalho dos agentes</dt><dd class="valor valor-texto">14 h 16 min</dd><dd class="compl">Média de 8 min por execução</dd></div>
+      <div class="num"><dt>Horas de uma squad humana (estimativa)</dt><dd class="valor valor-texto">715 h</dd><dd class="compl"><button type="button" class="btn discreto">Como calculamos</button></dd></div>
+    </dl>
+  </div>
+  <div class="vel" aria-hidden="true"></div>
+  <div class="palco" style="background:var(--bg-page);padding-top:0">
+    <div class="vel" aria-hidden="true"></div>
+    <div class="janela" role="dialog" aria-labelledby="j1">
+      <h2 id="j1">Como calculamos as horas de uma squad humana</h2>
+      <p class="novo">É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.</p>
+      <p>Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.</p>
+      <p class="novo">O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.</p>
+      <p class="novo">Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.</p>
+      <table class="fatores">
+        <caption class="sr">Tipo de entrega e fator de cada papel</caption>
+        <thead><tr><th scope="col">Papel</th><th scope="col" class="novo">Tipo de entrega</th><th scope="col" class="n">Fator</th></tr></thead>
+        <tbody>
+          <tr><td>Product Owner</td><td>Documento</td><td class="n">× 60</td></tr>
+          <tr class="novo"><td>Cientista de dados</td><td>Misto</td><td class="n">× 50</td></tr>
+          <tr><td>Go-to-market</td><td>Documento</td><td class="n">× 60</td></tr>
+          <tr><td>Arquiteto</td><td>Documento</td><td class="n">× 60</td></tr>
+          <tr><td>UX/UI</td><td>Documento</td><td class="n">× 60</td></tr>
+          <tr><td>Dev Backend/DBA</td><td>Código</td><td class="n">× 40</td></tr>
+          <tr><td>Dev Frontend</td><td>Código</td><td class="n">× 40</td></tr>
+          <tr><td>QA</td><td>Misto</td><td class="n">× 50</td></tr>
+          <tr><td>Segurança/LGPD</td><td>Documento</td><td class="n">× 60</td></tr>
+          <tr><td>DevOps</td><td>Código</td><td class="n">× 40</td></tr>
+        </tbody>
+      </table>
+      <div class="botoes"><button type="button" class="btn p foco">Fechar</button></div>
+    </div>
+  </div>
+</div>
+<ul class="leg">
+  <li><b>Ordem dos parágrafos:</b> o que é, como se conta, de onde vem o fator, para que não serve. Quem só quer saber "posso confiar?" para no primeiro parágrafo.</li>
+  <li><b>A margem de erro fica no texto:</b> "2 a 3 vezes" é o tamanho do erro que a análise do Cientista de dados considera compatível com o que se sabe hoje (<code>analise-fatores.md</code>, seção 7). Sem ela, "× 60" parece mais preciso do que é.</li>
+  <li><b>Linhas na ordem do catálogo</b>, a mesma dos cartões de agente. Não agrupar por tipo: a pessoa procura o papel, não o tipo.</li>
+  <li><b>Fator alinhado à direita</b> (<code>td.n</code>), como hoje. O tipo de entrega é texto, alinhado à esquerda. Nenhuma informação depende de cor.</li>
+  <li><b>Foco:</b> ao abrir, vai para "Fechar", como hoje. Esc fecha e o foco volta ao "Como calculamos".</li>
+</ul>
+
+<!-- ============================================================ CENA 2 ============================================================ -->
+<h2 class="sec">2. Computador, tema claro: um agente ainda não cadastrado, sem fator</h2>
+<p class="leg" style="margin:0 0 8px">O código <code>suporte</code> chegou e não está no catálogo. Ele não tem fator e fica fora da soma. O cartão já avisa ("Não inclui <span class="mono">suporte</span>, sem fator."). Hoje a tabela não mostra o pendente, e a pessoa não acha o motivo na janela. A proposta acrescenta uma linha para ele, no fim, e uma frase embaixo da tabela.</p>
+<div class="lado">
+  <div style="flex:0 0 260px"><p class="rot">O cartão (sem mudança)</p>
+    <div class="quadro claro"><div class="fundo">
+      <dl class="fileira"><div class="num"><dt>Horas de uma squad humana (estimativa)</dt><dd class="valor valor-texto">701 h</dd><dd class="compl"><span class="bloco">Não inclui <span class="mono">suporte</span>, sem fator.</span><button type="button" class="btn discreto">Como calculamos</button></dd></div></dl>
+    </div></div>
+  </div>
+  <div><p class="rot">A janela aberta</p>
+  <div class="quadro claro" style="background:rgba(0,0,0,.45)">
+    <div class="palco">
+      <div class="janela" role="dialog" aria-labelledby="j2">
+        <h2 id="j2">Como calculamos as horas de uma squad humana</h2>
+        <p>É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.</p>
+        <p>Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.</p>
+        <p>O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.</p>
+        <p>Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.</p>
+        <table class="fatores">
+          <caption class="sr">Tipo de entrega e fator de cada papel</caption>
+          <thead><tr><th scope="col">Papel</th><th scope="col">Tipo de entrega</th><th scope="col" class="n">Fator</th></tr></thead>
+          <tbody>
+            <tr><td>Product Owner</td><td>Documento</td><td class="n">× 60</td></tr>
+            <tr><td>Cientista de dados</td><td>Misto</td><td class="n">× 50</td></tr>
+            <tr><td>Go-to-market</td><td>Documento</td><td class="n">× 60</td></tr>
+            <tr><td>Arquiteto</td><td>Documento</td><td class="n">× 60</td></tr>
+            <tr><td>UX/UI</td><td>Documento</td><td class="n">× 60</td></tr>
+            <tr><td>Dev Backend/DBA</td><td>Código</td><td class="n">× 40</td></tr>
+            <tr><td>Dev Frontend</td><td>Código</td><td class="n">× 40</td></tr>
+            <tr><td>QA</td><td>Misto</td><td class="n">× 50</td></tr>
+            <tr><td>Segurança/LGPD</td><td>Documento</td><td class="n">× 60</td></tr>
+            <tr><td>DevOps</td><td>Código</td><td class="n">× 40</td></tr>
+            <tr class="novo"><td><span class="mono">suporte</span><span class="pend-rot"><span aria-hidden="true">⚠ </span>Ainda não cadastrado</span></td><td><span aria-hidden="true">—</span><span class="sr">sem tipo</span></td><td class="n">Sem fator: fora da soma</td></tr>
+          </tbody>
+        </table>
+        <p class="nota-fora novo">Agente ainda não cadastrado fica sem fator e fora da soma. Quando for cadastrado, recebe o fator do seu tipo de entrega.</p>
+        <div class="botoes"><button type="button" class="btn p foco">Fechar</button></div>
+      </div>
+    </div>
+  </div></div>
+</div>
+<ul class="leg">
+  <li><b>De onde vem a linha:</b> dos códigos em <code>estimativa.sem_fator</code> que não estão no catálogo (a página já recebe essa lista para o cartão). Não precisa de dado novo.</li>
+  <li><b>Ordem:</b> depois dos papéis do catálogo, em ordem alfabética, igual à regra do cartão. Código em fonte mono, como texto puro. "⚠ Ainda não cadastrado" é a mesma marca do cartão do agente pendente: o ícone é decorativo e o texto diz tudo.</li>
+  <li><b>A frase embaixo da tabela só aparece quando há linha sem fator.</b> Sem pendente (cena 1), ela não aparece.</li>
+  <li><b>Muitos pendentes:</b> o banco guarda no máximo 5. A tabela fica com até 15 linhas e a janela rola por dentro, como já acontece.</li>
+  <li><b>Papel do catálogo sem fator</b> (não deve mais acontecer, mas o banco aceita <code>null</code>): mesma linha, com o nome do papel, "—" no tipo e "Sem fator: fora da soma". Sem a marca "Ainda não cadastrado". A frase embaixo vira a da tabela de textos (linha "Papel cadastrado sem fator").</li>
+</ul>
+
+<!-- ============================================================ CENA 3 ============================================================ -->
+<h2 class="sec">3. Celular (375 px), tema escuro, com o pendente</h2>
+<p class="leg" style="margin:0 0 8px">Abaixo de 600 px a janela ocupa a tela toda (regra do <code>dialog</code> que já existe). As três colunas cabem em 343 px sem rolagem lateral: "Tipo de entrega" quebra em duas linhas no cabeçalho, e "Sem fator: fora da soma" quebra na célula. O botão "Fechar" tem 44 px de altura.</p>
+<div class="quadro escuro cel">
+  <div class="janela" role="dialog" aria-labelledby="j3">
+    <h2 id="j3">Como calculamos as horas de uma squad humana</h2>
+    <p>É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.</p>
+    <p>Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.</p>
+    <p>O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.</p>
+    <p>Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.</p>
+    <table class="fatores">
+      <caption class="sr">Tipo de entrega e fator de cada papel</caption>
+      <thead><tr><th scope="col">Papel</th><th scope="col">Tipo de entrega</th><th scope="col" class="n">Fator</th></tr></thead>
+      <tbody>
+        <tr><td>Product Owner</td><td>Documento</td><td class="n">× 60</td></tr>
+        <tr><td>Cientista de dados</td><td>Misto</td><td class="n">× 50</td></tr>
+        <tr><td>Go-to-market</td><td>Documento</td><td class="n">× 60</td></tr>
+        <tr><td>Arquiteto</td><td>Documento</td><td class="n">× 60</td></tr>
+        <tr><td>UX/UI</td><td>Documento</td><td class="n">× 60</td></tr>
+        <tr><td>Dev Backend/DBA</td><td>Código</td><td class="n">× 40</td></tr>
+        <tr><td>Dev Frontend</td><td>Código</td><td class="n">× 40</td></tr>
+        <tr><td>QA</td><td>Misto</td><td class="n">× 50</td></tr>
+        <tr><td>Segurança/LGPD</td><td>Documento</td><td class="n">× 60</td></tr>
+        <tr><td>DevOps</td><td>Código</td><td class="n">× 40</td></tr>
+        <tr><td><span class="mono">suporte</span><span class="pend-rot"><span aria-hidden="true">⚠ </span>Ainda não cadastrado</span></td><td><span aria-hidden="true">—</span><span class="sr">sem tipo</span></td><td class="n">Sem fator: fora da soma</td></tr>
+      </tbody>
+    </table>
+    <p class="nota-fora">Agente ainda não cadastrado fica sem fator e fora da soma. Quando for cadastrado, recebe o fator do seu tipo de entrega.</p>
+    <div class="botoes"><button type="button" class="btn p foco">Fechar</button></div>
+  </div>
+</div>
+<ul class="leg">
+  <li><b>Contraste:</b> só tokens que já existem. "Ainda não cadastrado" usa <code>--warn</code> sobre <code>--bg</code> (cerca de 7,6:1 no claro e 11:1 no escuro); a frase de baixo usa <code>--text-2</code>, como as outras notas pequenas. WCAG AA.</li>
+</ul>
+
+<!-- ============================================================ TEXTOS ============================================================ -->
+<h2 class="sec">Textos exatos</h2>
+<table class="textos">
+  <thead><tr><th style="width:26%">Onde</th><th>Texto</th><th style="width:14%">Situação</th></tr></thead>
+  <tbody>
+    <tr><td>Botão no cartão (e <code>aria-label</code>)</td><td>Como calculamos (leitor de tela: "Como calculamos a estimativa de horas de uma squad humana")</td><td>sem mudança</td></tr>
+    <tr><td>Título da janela</td><td>Como calculamos as horas de uma squad humana</td><td>sem mudança</td></tr>
+    <tr class="novo"><td>Parágrafo 1 (<code>TEXTO_ESTIMATIVA</code>)</td><td>É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.</td><td>troca</td></tr>
+    <tr><td>Parágrafo 2 (a conta)</td><td>Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.</td><td>sem mudança</td></tr>
+    <tr class="novo"><td>Parágrafo 3 (a premissa)</td><td>O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.</td><td>novo</td></tr>
+    <tr class="novo"><td>Parágrafo 4 (o que não mede)</td><td>Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.</td><td>novo</td></tr>
+    <tr class="novo"><td>Legenda da tabela (só leitor de tela)</td><td>Tipo de entrega e fator de cada papel</td><td>troca (era "Fator de cada papel")</td></tr>
+    <tr class="novo"><td>Cabeçalhos da tabela</td><td>Papel · Tipo de entrega · Fator</td><td>coluna nova</td></tr>
+    <tr class="novo"><td>Valores da coluna "Tipo de entrega"</td><td>Documento · Código · Misto</td><td>novo</td></tr>
+    <tr><td>Valor da coluna "Fator"</td><td>× {fator} (ex.: × 60)</td><td>sem mudança</td></tr>
+    <tr class="novo"><td>Linha de agente não cadastrado</td><td>Papel: <code>{código}</code> em fonte mono e, embaixo, "⚠ Ainda não cadastrado" (⚠ só visual)<br>Tipo de entrega: "—" (leitor de tela: "sem tipo")<br>Fator: Sem fator: fora da soma</td><td>novo</td></tr>
+    <tr class="novo"><td>Linha de papel cadastrado sem fator (defensivo)</td><td>Papel: {nome} · Tipo de entrega: "—" (leitor de tela: "sem tipo") · Fator: Sem fator: fora da soma</td><td>troca (era "sem fator: fica fora da soma (sem estimativa)")</td></tr>
+    <tr class="novo"><td>Frase embaixo da tabela, com agente não cadastrado</td><td>Agente ainda não cadastrado fica sem fator e fora da soma. Quando for cadastrado, recebe o fator do seu tipo de entrega.</td><td>novo; só quando houver a linha</td></tr>
+    <tr class="novo"><td>Frase embaixo da tabela, só com papel cadastrado sem fator</td><td>Papel sem fator fica fora da soma.</td><td>novo; só quando houver a linha</td></tr>
+    <tr><td>Botão</td><td>Fechar</td><td>sem mudança</td></tr>
+    <tr><td>Cartão, com papel sem fator</td><td>Não inclui {nome ou código}, sem fator. / Não inclui {A} e {B}, sem fator. / Não inclui {N} papéis sem fator.</td><td>sem mudança</td></tr>
+    <tr><td>Rodapé da TV (<code>docs/monitor.js</code>)</td><td>Squad humana: estimativa, duração × fator de cada papel.</td><td>sem mudança</td></tr>
+  </tbody>
+</table>
+<ul class="leg">
+  <li><b>De onde vem o tipo de entrega:</b> o catálogo hoje não tem esse campo. A forma certa é um campo no catálogo (por exemplo <code>familia</code>: <code>documento</code>, <code>codigo</code>, <code>misto</code>), que vem para a página junto com o fator. Decisão do Arquiteto. Não deduzir o tipo pelo valor do fator na página: se um fator mudar, o tipo sairia errado.</li>
+  <li><b>Os valores 60, 50 e 40 aparecem escritos no parágrafo 3.</b> Se o catálogo mudar esses números, o texto precisa mudar junto. Alternativa: montar a frase a partir dos tipos que vêm do catálogo.</li>
+  <li><b>Teste de tela:</b> <code>testes-tela/atividade.spec.js</code> confere o texto antigo e as linhas "Papel = × fator"; os dois mudam.</li>
+</ul>
+</div>
+</body>
+</html>

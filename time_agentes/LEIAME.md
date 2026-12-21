@@ -13,6 +13,7 @@ supabase/migrations/20261215c_time_agentes_contrato_tela.sql
 supabase/migrations/20261215d_time_agentes_numeros.sql
 supabase/migrations/20261215e_time_agentes_atividade.sql
 supabase/migrations/20261215f_time_agentes_catalogo.sql
+supabase/migrations/20261215g_time_agentes_familia.sql
 supabase/functions/ta-backlog/          (função e testes)
 supabase/functions/ta-aviso/            (função e testes, fase 2)
 supabase/config.toml                    (só os blocos [functions.ta-backlog] e [functions.ta-aviso])
@@ -34,13 +35,14 @@ Cada repositório de projeto recebe só **uma cópia do leitor** em `.github/tim
 | Números da visão geral: `numeros` em cada projeto de `meus_projetos()` | `supabase/migrations/20261215d_time_agentes_numeros.sql` |
 | Atividade dos agentes (fase 2): execuções, guarda de 90 dias, limites, consultas da aba Atividade, pastas dos projetos, vitrine | `supabase/migrations/20261215e_time_agentes_atividade.sql` |
 | Catálogo de agentes (com dono, versão e ciclo de vida), agente pendente, estimativa no banco, foto dos números públicos de 30 dias | `supabase/migrations/20261215f_time_agentes_catalogo.sql` |
+| Família (tipo de entrega) de cada agente no catálogo: coluna `familia`, regra "fator e família juntos", trava "um fator por família" ao aplicar o arquivo, `familia` no catálogo da gestão | `supabase/migrations/20261215g_time_agentes_familia.sql` |
 | Lista dos agentes (fonte única; mudança só por PR; o dono aplica no SQL Editor) | `time_agentes/catalogo_agentes.sql` |
 | Função de recebimento (confere o token OIDC do GitHub; sem dependência externa) | `supabase/functions/ta-backlog/` |
 | Função de recebimento dos avisos de atividade (chave de envio; origem e apelido do contador embaralhados; modo de conferência da origem) | `supabase/functions/ta-aviso/` |
 | Gancho do plugin que manda os avisos (ligado por padrão desde a 1.5.0) | repositório do plugin `agentes-realbem`, desde a 1.5.0: `hooks/hooks.json`, `scripts/painel-aviso.mjs`, `tests/` |
 | Leitor do `docs/backlog.md` (roda na automação do GitHub) | `time_agentes/leitor/ler_backlog.py` |
 | Workflow de exemplo para um repositório de projeto (não instalado) | `time_agentes/workflow-exemplo/sincronizar-backlog.yml` |
-| Conferência só de leitura no projeto, antes de aplicar (bloco 8 antes da migration `e`; bloco 9 antes da `f`; bloco 10 depois da `f` e de cada aplicação do catálogo) | `time_agentes/conferir_labdame.sql` |
+| Conferência só de leitura no projeto, antes de aplicar (bloco 8 antes da migration `e`; bloco 9 antes da `f`; bloco 10 depois da `f` e de cada aplicação do catálogo; bloco 11 antes da `g`) | `time_agentes/conferir_labdame.sql` |
 | Testes de banco (Docker local) | `supabase/tests/time_agentes/` |
 
 ## Regras que valem nos dois lados (leitor e banco)
@@ -109,7 +111,7 @@ ou `"numeros": null` quando o projeto nunca teve cópia aceita (só recusadas, o
 
 ## Atividade dos agentes (migration `e`, fase 2)
 
-Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contrato da tela: `painel-gestao-tela-spec-v3-atividade.md`, seções 1.1 e 9, com as decisões do dono de 15/12/2026 (sem exportação nesta versão; atualização automática do Fluxo a cada 30 s; estimativa de horas calculada na tela). Correções do gate OWASP da fase 2 (M1, M2, B1, B2, B5, B6) e da revisão do QA (falhou/interrompido, origem, `coalesce` do mensal, estado do envio, `vitrine_atividade`) já estão nela. Aplicável por cima de `a` a `d`.
+Desenho: `painel-automatico-v2.md` (C2, C5 a C8) e `painel-automatico.md`; contrato da tela: `painel-gestao-tela-spec-v3-atividade.md`, seções 1.1 e 9, com as decisões do dono de 15/12/2026 (sem exportação nesta versão; atualização automática do Fluxo a cada 30 s; estimativa de horas calculada na tela; esta última mudou na migration `f`: a estimativa passou a ser calculada no banco, com os fatores em `time_agentes/catalogo_agentes.sql`, ver "Catálogo de agentes"). Correções do gate OWASP da fase 2 (M1, M2, B1, B2, B5, B6) e da revisão do QA (falhou/interrompido, origem, `coalesce` do mensal, estado do envio, `vitrine_atividade`) já estão nela. Aplicável por cima de `a` a `d`.
 
 **Finalidade:** gestão do uso da ferramenta. É proibido usar para avaliar desempenho, jornada ou produtividade de pessoas.
 
@@ -221,13 +223,13 @@ Todas em `time_agentes_api`, chamadas pela tela com o login da pessoa. Porta: lo
                "dias_sem_aviso": 0}}
   ```
 - `agora`: só as rodando (menos de 3 h), da mais antiga para a mais nova, **sem apelido nem identificador**.
-- `agentes`: só os que tiveram execução no período, em ordem alfabética do código (a tela completa os dez). `falhou` e `interrompido` passam a vir preenchidos (gancho com `falha` e `fim_sessao`). `duracao_seg` e `com_duracao`: só as terminadas (ok, falhou, interrompido). **`duracao_ok_seg`: só as concluídas com ok** (base da estimativa de horas; os fatores ficam na tela).
+- `agentes`: só os que tiveram execução no período, em ordem alfabética do código (a tela completa os dez). `falhou` e `interrompido` passam a vir preenchidos (gancho com `falha` e `fim_sessao`). `duracao_seg` e `com_duracao`: só as terminadas (ok, falhou, interrompido). **`duracao_ok_seg`: só as concluídas com ok** (base da estimativa de horas; desde a migration `f`, os fatores ficam em `time_agentes/catalogo_agentes.sql` e a conta é feita no banco, ver "Catálogo de agentes").
 - `projetos`: cadastrados por nome, depois `(outro)`, por último `(sem projeto)` (`projeto_nome` nulo nesses dois). `nao_concluidas` = falhou + interrompido + sem sinal.
 - `projetos_90_dias`: os projetos com execução nos 90 dias (para o filtro do Registro).
 - `envio`: primeiro e último aviso aceitos de sempre (estado do envio), não só dos 90 dias; nulos só se nunca chegou aviso.
 - `alertas.limite`: estouros dos últimos 7 dias agrupados **só por tipo** (`apelido`, `diario`, `global`, `origem`; `diario` é novo; `pendente` desde a migration `f`), nunca quem; horários por hora cheia. `alertas.dias_sem_aviso`: dias inteiros desde o último aviso aceito; nulo só se nunca chegou aviso.
 - **Desde a migration `f`** (contrato do catálogo, 4.1; a resposta é a mesma para o gestor da ferramenta e para o administrador do painel):
-  - `catalogo`: agentes `piloto`, `aprovado` e `aposentado` (sem pendentes), na ordem do fluxo: `{"codigo", "nome", "apoio", "fator" (número ou null), "ativo" (piloto ou aprovado), "ciclo", "dono", "versao"}`. `ciclo`, `dono` e `versao` vêm para uso futuro: nenhuma tela os mostra nesta entrega.
+  - `catalogo`: agentes `piloto`, `aprovado` e `aposentado` (sem pendentes), na ordem do fluxo: `{"codigo", "nome", "apoio", "fator" (número ou null), "familia" ("documento", "codigo", "misto" ou null; desde a migration `g`), "ativo" (piloto ou aprovado), "ciclo", "dono", "versao"}`. `fator` e `familia` vêm os dois preenchidos ou os dois null. A família aparece só na janela "Como calculamos" (coluna "Tipo de entrega"); a conta não a usa. `ciclo`, `dono` e `versao` vêm para uso futuro: nenhuma tela os mostra nesta entrega.
   - cada linha de `agentes` ganha `estimativa_seg`: `duracao_ok_seg` × fator do papel, arredondado para o segundo; `null` sem fator ou pendente. `duracao_ok_seg` continua.
   - `estimativa`: `{"segundos": n, "sem_fator": [códigos]}`. `segundos` soma as parcelas sem arredondar e arredonda uma vez. `sem_fator`: códigos sem fator com `duracao_ok_seg > 0` no período (cadastrados na ordem do fluxo, depois pendentes em ordem alfabética); lista vazia quando a soma está completa. A tela não multiplica mais.
   - `pendentes`: `[{"agente", "apareceu_em", "execucoes"}]`, do que apareceu por último para o mais antigo (no máximo 5). `execucoes` é o total guardado do código (detalhe e total mensal), qualquer que seja o período. Sem apelido, sem projeto.
@@ -264,7 +266,7 @@ Administração (só administrador do painel; em `acessos` como as demais):
                "ordem_30d": ["dev-frontend", "product-owner", "arquiteto"]}}
 ```
 
-- `catalogo` (sempre, também com a atividade desligada): agentes ativos (`piloto` e `aprovado`, sem distinção), na ordem do fluxo, só com código, nome e apoio. Nunca fator, dono, versão nem situação.
+- `catalogo` (sempre, também com a atividade desligada): agentes ativos (`piloto` e `aprovado`, sem distinção), na ordem do fluxo, só com código, nome e apoio. Nunca fator, família, dono, versão nem situação.
 - `agora` e `hoje`: em tempo real, só agentes ativos. `outros`: o que pendentes e aposentados rodam agora e rodaram hoje, somado, sem código.
 - `periodo_30d` e `ordem_30d`: lidos da **foto** (abaixo), não recalculados. Com menos de 10 execuções concluídas (`ok`) no período, `duracao_seg` e `estimativa_seg` vêm `null` e `sem_fator` vem `false`; durações arredondadas para o minuto. `ordem_30d` é sempre uma permutação de `catalogo` (sem números). Sem foto, as duas chaves não vêm.
 - O que se publica, em palavras: a vitrine não devolve pessoa, projeto da execução nem horário de execução. De duração, só a soma do time nos últimos 30 dias, que muda no máximo uma vez por hora e só quando pelo menos 3 execuções terminaram com duração desde a última mudança. Nada de duração por execução nem por agente, fator ou código pendente. Mas quem lê `agora` várias vezes consegue deduzir quanto durou uma execução.
@@ -277,32 +279,35 @@ Administração (só administrador do painel; em `acessos` como as demais):
 3. O administrador cadastra as pastas de cada projeto (`adm_projeto_salvar` com `p_pastas`) e liga `ve_atividade` para quem vai ver.
 4. Desligar: desmarcar "enviar avisos" (ou `TIME_DE_AGENTES_PAINEL=off` numa sessão). Pedido de exclusão: `adm_atividade_apagar_apelido`, depois de a pessoa desligar o envio.
 
-## Catálogo de agentes (migration `f`)
+## Catálogo de agentes (migrations `f` e `g`)
 
-Desenho: `docs/design/monitor-horas/contrato.md` (versão 2) e `docs/adr/0001` a `0004`. Aplicável por cima de `a` a `e` (e reaplicável). A lista dos agentes deixa de estar repetida em quatro lugares: a fonte única é o arquivo **`time_agentes/catalogo_agentes.sql`**, mudado por PR, que grava a tabela fechada `time_agentes.agentes`. As páginas e a `ta-aviso` não têm mais lista.
+Desenho: `docs/design/monitor-horas/contrato.md` (versão 2) e `docs/adr/0001` a `0004`; o campo `familia` (migration `g`): `docs/design/fatores/contrato-familia.md` e `docs/adr/0005-fator-por-familia-de-entrega.md`. A `f` é aplicável por cima de `a` a `e`, a `g` por cima de `a` a `f` (as duas reaplicáveis). A lista dos agentes deixa de estar repetida em quatro lugares: a fonte única é o arquivo **`time_agentes/catalogo_agentes.sql`**, mudado por PR, que grava a tabela fechada `time_agentes.agentes`. As páginas e a `ta-aviso` não têm mais lista.
 
-**Cada agente tem:** `codigo` (formato acima), `nome` (até 40 caracteres), `apoio` (linha de apoio, até 60), `fator` (horas de squad humana por hora de execução concluída, maior que 0 e até 1000, com até 2 casas, ou `null` = sem estimativa até o Cientista de dados definir), `ciclo` (`piloto`, `aprovado` ou `aposentado`), `dono` e `versao` (ou `null`).
+**Cada agente tem:** `codigo` (formato acima), `nome` (até 40 caracteres), `apoio` (linha de apoio, até 60), `fator` (horas de squad humana por hora de execução concluída, maior que 0 e até 1000, com até 2 casas, ou `null`), `familia` (o "Tipo de entrega" da tela: `documento`, `codigo` ou `misto`, exatamente assim, minúsculas e sem acento, ou `null`), `ciclo` (`piloto`, `aprovado` ou `aposentado`), `dono` e `versao` (ou `null`).
 
 - **Orientação de tamanho para a TV** (topo do arquivo): nome até **24 caracteres**, sem palavra com mais de 14; linha de apoio até **30 caracteres**. Mais que isso aparece cortado com "…" na TV. É orientação para quem escreve o PR, não regra do banco (que aceita até 40 e 60; uma linha de apoio de hoje tem 32 e continua valendo).
 - **Dono é a ÁREA responsável** (por exemplo "Produto", "Tecnologia"), **nunca o nome de uma pessoa**: o arquivo fica no repositório e no histórico do Git, de onde um nome não se apaga com facilidade. O banco não distingue área de pessoa: quem barra é a revisão do PR.
 - **Versão:** a do agente no plugin, no formato `1.2.3`.
 - **Ciclo:** `piloto` e `aprovado` aparecem nas telas do mesmo jeito (a TV não diz quem é piloto); `aposentado` sai das telas, o histórico continua nos totais e as execuções que ainda chegarem são aceitas e somadas, sem alerta. Qualquer troca entre os três é permitida por PR.
 - **Regras de texto** de nome, apoio e dono (o banco recusa a lista inteira): sem espaço nas pontas, sem dois espaços seguidos, sem quebra de linha, tabulação ou outro caractere de controle, sem caractere invisível ou de direção de texto, nada acima de U+FFFF. Sinais como `<`, `>` e `&` passam (as páginas escrevem tudo como texto).
-- Dono, versão e ciclo **nunca** saem na vitrine pública; a gestão os recebe para uso futuro, mas nenhuma tela os mostra nesta entrega.
+- **Fator e família** (ADR 0005): o fator é o da família de entrega do agente, hoje documento 60, código 40, misto 50 (tabela no cabeçalho do arquivo). Os dois vêm **juntos**: preenchidos, ou os dois `null`, só como exceção, para agente incluído antes de a família ser classificada (fica fora da estimativa; o banco não aplica valor padrão). **Um fator por família:** todos os agentes da mesma família, aposentados incluídos, têm o mesmo fator; o banco não guarda os valores 60, 40 e 50, só confere que são iguais dentro de cada família. Mudar o valor de uma família é trocar o fator de todos os agentes dela no mesmo PR, e também o texto fixo de "Como calculamos" no `docs/app.js` ("documento × 60, misto × 50, código × 40"); o teste de banco `97_catalogo.sql` (H2) falha quando esses valores mudam, para lembrar. Dar a um papel um fator próprio, diferente do da família, exige ADR novo e uma migration que mude essa trava.
+- Dono, versão e ciclo **nunca** saem na vitrine pública; a gestão os recebe para uso futuro, mas nenhuma tela os mostra nesta entrega. Fator e família também nunca saem na vitrine; a gestão mostra os dois só em "Como calculamos".
 
 **Como aplicar o arquivo:** depois do merge do PR, abrir `time_agentes/catalogo_agentes.sql` no repositório, copiar o conteúdo inteiro para o SQL Editor do Supabase (papel `postgres`) e rodar. A função `time_agentes._catalogo_gravar` (só o papel `postgres` chama; sem `security definer`) confere a lista inteira e:
 
-- falha **sem gravar nada** se a lista estiver vazia; se faltar ou sobrar campo em algum item (os sete são obrigatórios; o antigo `ativo` não existe mais); com código repetido ou fora do formato; com nome, apoio ou dono fora da regra de texto; com versão fora do formato; com ciclo ausente ou diferente de `piloto`, `aprovado` e `aposentado`; com fator fora da regra; ou se um agente que já está no banco tiver sumido da lista (para tirar das telas, use `"ciclo": "aposentado"`);
+- falha **sem gravar nada** se a lista estiver vazia; se faltar ou sobrar campo em algum item (os oito são obrigatórios desde a migration `g`; o antigo `ativo` não existe mais, e um arquivo de sete campos é recusado); com código repetido ou fora do formato; com nome, apoio ou dono fora da regra de texto; com versão fora do formato; com ciclo ausente ou diferente de `piloto`, `aprovado` e `aposentado`; com fator fora da regra; com família fora dos três valores; com fator sem família ou família sem fator; com dois agentes da mesma família e fatores diferentes; ou se um agente que já está no banco tiver sumido da lista (para tirar das telas, use `"ciclo": "aposentado"`);
 - dando certo, deixa a tabela igual à lista (a ordem da lista é a ordem do fluxo) e responde `{"itens": n, "resumo": "<SHA-256 da lista>"}`. Cada aplicação fica registrada em `time_agentes.catalogo_aplicacoes` (data, quantidade, resumo; só inclusão). Aplicar o mesmo arquivo de novo não muda nada e dá o mesmo resumo (bloco 10a da conferência).
 - Não mexe nos números públicos de 30 dias: eles entram na próxima foto (abaixo).
 
 **Incluir um agente novo** (ADR 0001):
 
 1. Conferir na gestão (aba Fluxo, faixa "Agente ainda não cadastrado") ou no bloco 10c da conferência se o código já aparece como **pendente**, quando apareceu e quantas execuções tem. **Se o histórico não bater com o lançamento do agente** (data anterior ao lançamento, quantidade que ninguém explica), **descartar o pendente primeiro** (abaixo): senão as execuções de antes passam a contar para o agente novo, inclusive na TV e na estimativa.
-2. PR que acrescenta o item no arquivo, na posição do fluxo, com `ciclo` (normalmente `piloto` no começo), `dono` (a área), `versao` e `fator` (`null` até o Cientista de dados definir).
+2. PR que acrescenta o item no arquivo, na posição do fluxo, com `ciclo` (normalmente `piloto` no começo), `dono` (a área), `versao`, `familia` (classificada pelo Cientista de dados no cadastro) e `fator` (o da família, igual ao dos outros agentes dela; ver ADR 0005). A família vai no próprio item, não no cabeçalho do arquivo. A descrição do PR diz a família e quem classificou, **pelo papel** (por exemplo "Cientista de dados"), nunca pelo nome de uma pessoa (fica no histórico do Git).
 3. Depois do merge, aplicar o arquivo no SQL Editor. Nada a publicar: as duas telas mostram o agente na leitura seguinte. As execuções guardadas como pendente passam para o nome dele.
 
-**Mudar fator, nome, apoio, dono, versão ou ciclo:** o mesmo caminho (PR no arquivo, aplicar). Trocar o fator recalcula a estimativa dos 30 dias inteiros: na gestão na hora, na TV na próxima foto.
+**Mudar fator, família, nome, apoio, dono, versão ou ciclo:** o mesmo caminho (PR no arquivo, aplicar). Trocar o fator (sempre da família inteira) recalcula a estimativa dos 30 dias inteiros: na gestão na hora, na TV na próxima foto.
+
+**Nunca editar `fator` ou `familia` direto na tabela** (`update` no SQL Editor): a trava "um fator por família" só vale ao aplicar o arquivo, e um `update` passa por fora dela. Mudar sempre pelo arquivo. Para conferir, o bloco 12a de `time_agentes/conferir_labdame.sql` ("famílias com mais de um fator"; esperado: 0 linhas; só funciona depois da migration `g`). Se vier linha, reaplicar o arquivo, que reescreve a tabela.
 
 **Descartar um pendente** (código que foi engano, ou histórico que não deve contar), no SQL Editor:
 
@@ -357,3 +362,4 @@ O Postgres dá `EXECUTE` a `PUBLIC` em toda função nova, e `alter default priv
 12. Conferir a origem com chamada real (seção "Conferir a origem"; feito em 16/12/2026), ligando `TA_AVISO_CONFERIR=sim` só durante a conferência.
 13. Opcional: agendar a guarda de 90 dias no `pg_cron` (ver "Guarda e estado do envio").
 14. Catálogo de agentes (migration `f`), nesta ordem (contrato do catálogo, 6.3): rodar o bloco 9 de `time_agentes/conferir_labdame.sql` e conferir o esperado; aplicar `supabase/migrations/20261215f_time_agentes_catalogo.sql` no SQL Editor; aplicar `time_agentes/catalogo_agentes.sql`; rodar o bloco 10; só então publicar a `ta-aviso` (`supabase functions deploy ta-aviso`). Até a `ta-aviso` nova ser publicada, código fora dos dez continua recusado na função, como antes. O PR das páginas vem depois.
+15. Família no catálogo (migration `g`), nesta ordem (`docs/design/fatores/contrato-familia.md`, seção 7), com os arquivos do ramo do PR, antes do merge: rodar o bloco 11 de `time_agentes/conferir_labdame.sql`, uma consulta de cada vez, e conferir o esperado (11a: 0 linhas; 11b: `false`; 11c: `true`); aplicar `supabase/migrations/20261215g_time_agentes_familia.sql` no SQL Editor (rodar o 10b: nove agentes com `familia`, Cientista de dados com `fator` e `familia` vazios, fatores ainda os antigos); aplicar `time_agentes/catalogo_agentes.sql` (10a e 10b: os dez com `familia` e fatores 60, 40 e 50). A migration vai **antes** do arquivo: na ordem trocada, a aplicação do arquivo falha sem gravar nada ("os campos têm de ser exatamente ..."). Nada a publicar na `ta-aviso`. O merge (páginas) vem depois.

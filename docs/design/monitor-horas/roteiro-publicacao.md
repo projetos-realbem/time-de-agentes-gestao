@@ -4,6 +4,8 @@ DevOps, 18/12/2026. Para o dono do painel, que é quem publica. Nenhum agente ro
 
 Fontes: `contrato.md`, seção 6.3; `time_agentes/LEIAME.md`, passo 14; `parecer-qa.md` (Reconferência) e `parecer-seguranca-codigo.md` ("Condições para produção").
 
+> **Nota de 21/12/2026.** Este roteiro é o da entrega da migration `f` (catálogo de agentes). A entrega seguinte, do campo `familia` e dos fatores por família de entrega (migration `g`, ADR 0005), tem a ordem de aplicação em `docs/design/fatores/contrato-familia.md`, seção 7: conferência (bloco 11 de `conferir_labdame.sql`), migration `g`, arquivo do catálogo (a estimativa muda aqui), conferência do bloco 12 e só então o merge à mão. Não há função a publicar nessa entrega. Os cuidados gerais daqui continuam valendo (cópia de segurança, SQL Editor, merge à mão).
+
 ## Antes de começar
 
 **Por que a ordem importa.** As páginas novas (TV e gestão) só funcionam com o banco novo. O banco novo, por outro lado, funciona com as páginas antigas. Por isso o banco vai primeiro, a função `ta-aviso` em seguida e as páginas por último. Se as páginas forem antes, a TV e a gestão ficam na tela de erro até o banco ser atualizado.

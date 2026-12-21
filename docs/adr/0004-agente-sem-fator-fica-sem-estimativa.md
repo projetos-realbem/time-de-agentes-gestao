@@ -1,8 +1,16 @@
 # ADR 0004: agente sem fator fica sem estimativa até alguém definir
 
-- **Status:** Aceito (decisão do dono).
+- **Status:** Substituído em parte pelo ADR 0005 (decisão do dono em 21/12/2026). Ver a nota logo abaixo.
 - **Data:** 18/12/2026
 - **Documentos:** `docs/design/monitor-horas/arquitetura-catalogo.md` (pergunta 4), `docs/design/monitor-horas/proposta.md` versão 4 (textos da faixa e da gestão), `docs/design/monitor-horas/mockup-gestao-pendente.html`, `docs/design/monitor-horas/contrato.md` (versão 2).
+
+> **Nota de 21/12/2026: substituído em parte pelo ADR 0005** (`0005-fator-por-familia-de-entrega.md`).
+>
+> **Deixa de valer:** a regra de que agente novo do catálogo fica sem fator até alguém definir (agora ele entra com o fator da sua família de entrega: documento 60, código 40, misto 50); o descarte da opção "fator provisório"; e a frase do Contexto que dá os fatores como vindos da mediana das estimativas manuais do painel antigo (o dono confirmou que eram uma estimativa inicial, sem medição). O Cientista de dados passa a ter fator.
+>
+> **Continua valendo:** os itens 1 a 5 do detalhamento técnico. O campo `fator` aceita `null`; agente não cadastrado (pendente) e papel sem fator ficam fora da soma; o banco avisa quando a soma ficou incompleta; os textos "Estimativa · exclui papéis sem fator" (TV) e "Não inclui {Nome}, sem fator." (gestão) são os mesmos; e definir ou trocar um fator é um PR no arquivo do catálogo.
+>
+> O texto abaixo fica como foi escrito em 18/12/2026.
 
 ## Contexto
 

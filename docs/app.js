@@ -263,9 +263,17 @@
     const fixa = opcoes && opcoes.fixa;
     const idT = novoId('jt');
     const voltar = document.activeElement;
+    // se a atualização de 30 s redesenhar a tela com a janela aberta, o elemento de origem sai da página:
+    // ao fechar, o foco vai para o equivalente redesenhado, achado pelo mesmo data-foco (CA-113)
+    const chaveVoltar = voltar && voltar.getAttribute ? voltar.getAttribute('data-foco') : null;
     const d = h('dialog', { 'aria-labelledby': idT });
     d.addEventListener('cancel', e => { if (fixa) e.preventDefault(); });
-    d.addEventListener('close', () => { d.remove(); if (voltar && voltar.isConnected && voltar.focus) voltar.focus(); });
+    d.addEventListener('close', () => {
+      d.remove();
+      let alvo = voltar && voltar.isConnected ? voltar : null;
+      if (!alvo && chaveVoltar) alvo = document.querySelector('[data-foco="' + CSS.escape(chaveVoltar) + '"]');
+      if (alvo && alvo.focus) alvo.focus();
+    });
     d.titulo = idT;
     d.trocar = function (t) {
       const h2 = h('h2', { id: idT, tabindex: '-1' }, t);
@@ -1119,16 +1127,22 @@
   // Catálogo de agentes: vem do banco, na ordem do fluxo (atividade_resumo.catalogo e a primeira
   // página de atividade_execucoes; contrato v2, 4.1 e 4.2). A página não guarda lista própria nem de
   // reserva, e não faz a conta da estimativa: ela vem pronta (ADR 0003). Do catálogo, a página fica
-  // só com código, nome, apoio, fator e ativo; ciclo, dono e versão não aparecem nesta entrega.
+  // só com código, nome, apoio, fator, família e ativo; ciclo, dono e versão não aparecem nesta entrega.
+  // A família (tipo de entrega, ADR 0005) só aparece em "Como calculamos", com rótulo fixo escolhido
+  // pelo valor; qualquer valor fora dos três vira null ("—"). A página nunca deduz o tipo pelo fator.
   // formato do código do agente (contrato, 2.2): o mesmo do banco e da função ta-aviso
   const RE_CODIGO_AGENTE = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
   const codigoValido = c => typeof c === 'string' && c.length >= 2 && c.length <= 40 && RE_CODIGO_AGENTE.test(c);
+  // rótulos fixos do tipo de entrega (contrato do campo familia, 4.1)
+  const FAMILIAS = Object.freeze({ documento: 'Documento', codigo: 'Código', misto: 'Misto' });
   function lerCatalogo(v) {
     if (!Array.isArray(v)) return null;
     const vistos = new Set();
     return v.filter(a => a && typeof a === 'object' && codigoValido(a.codigo) && typeof a.nome === 'string' && !vistos.has(a.codigo) && vistos.add(a.codigo))
       .map(a => Object.freeze({ codigo: a.codigo, nome: a.nome, apoio: typeof a.apoio === 'string' ? a.apoio : '',
-        fator: typeof a.fator === 'number' && a.fator > 0 ? a.fator : null, ativo: a.ativo !== false }));
+        fator: typeof a.fator === 'number' && a.fator > 0 ? a.fator : null,
+        familia: typeof a.familia === 'string' && Object.prototype.hasOwnProperty.call(FAMILIAS, a.familia) ? a.familia : null,
+        ativo: a.ativo !== false }));
   }
   const catalogo = () => S.catalogo || [];
   const agenteDe = c => catalogo().find(a => a.codigo === c) || null;
@@ -1146,7 +1160,12 @@
   const INATIVIDADE_MS = 15 * 60000;
   const MIN_TERMINADAS_PCT = 10;
   const AVISO_AUTORIA = 'Estes registros vêm das máquinas sem prova de autoria; não servem para atribuir um fato a uma pessoa.';
-  const TEXTO_ESTIMATIVA = 'Estimativa, não medição: duração das execuções concluídas × fator do papel, calibrado pela mediana das estimativas manuais do painel antigo. Serve para dimensionar o uso da ferramenta, não para avaliar pessoas.';
+  // "Como calculamos" (mockup docs/design/fatores, aprovado em 21/12/2026). Os valores do parágrafo 3 são
+  // texto fixo: se um PR mudar o fator de uma família no catálogo, o mesmo PR muda este texto (contrato, 4.4).
+  const TEXTO_ESTIMATIVA = 'É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.';
+  const TEXTO_CONTA = 'Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.';
+  const TEXTO_PREMISSA = 'O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.';
+  const TEXTO_NAO_MEDE = 'Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.';
   // mesma regra do banco (apelido sem espaço e sem acento; comparação sem maiúsculas)
   const RE_APELIDO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
   const PROJ_ESPECIAL = ['(outro)', '(sem projeto)'];
@@ -1488,7 +1507,7 @@
     }
     if (S.admin) {
       corpo.push(h('p', null, h('strong', null, 'Para cadastrar:'), (um ? ' inclua o código no arquivo ' : ' inclua os códigos no arquivo '), codigoTexto(CAMINHO_CATALOGO),
-        ', com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome ' + (um ? 'dele.' : 'de cada um.')));
+        ', com nome, linha de apoio, fator e tipo de entrega, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome ' + (um ? 'dele.' : 'de cada um.')));
       if (um) {
         corpo.push(h('p', null, h('strong', null, 'Se o código for um engano,'), ' descarte no SQL Editor. Isso apaga as execuções guardadas dele.'));
         corpo.push(h('div', { class: 'cmd-linha' }, caixa, codigoValido(pend[0].agente) ? botaoCopiar(pend[0].agente, 'Copiar', caixa) : null));
@@ -1574,7 +1593,7 @@
     if (!exec) complOk = vazioTraco();
     else if (terminadas >= MIN_TERMINADAS_PCT) complOk = Math.round(ok * 100 / terminadas) + '% das que terminaram';
     else complOk = 'Das ' + terminadas + ' que terminaram';
-    const como = botao('Como calculamos', 'discreto', janelaComoCalculamos, { 'aria-label': 'Como calculamos a estimativa de horas de uma squad humana', 'data-foco': 'como-calculamos' });
+    const como = botao('Como calculamos', 'discreto', () => janelaComoCalculamos(semFator), { 'aria-label': 'Como calculamos a estimativa de horas de uma squad humana', 'data-foco': 'como-calculamos' });
     return h('dl', { class: 'fileira f7' },
       cartaoNumero('Agentes no time', fmtN(catalogo().filter(a => a.ativo).length), usados ? usados + (usados === 1 ? ' usado no período' : ' usados no período') : 'Nenhum usado no período'),
       cartaoNumero('Rodando agora', fmtN(agora.length), agora.length ? 'Em ' + agentesAgora + (agentesAgora === 1 ? ' agente' : ' agentes') : 'Nenhum agente rodando',
@@ -1588,17 +1607,33 @@
         [textoFator ? h('span', { class: 'bloco' }, textoFator) : null, como], { texto: true }));
   }
 
-  function janelaComoCalculamos() {
+  // semFator: estimativa.sem_fator do resumo que está na tela (o mesmo do texto do cartão). Os códigos que
+  // não estão no catálogo viram linhas de "agente ainda não cadastrado", no fim, na ordem do banco (no máximo 5).
+  function janelaComoCalculamos(semFator) {
     const j = janela('Como calculamos as horas de uma squad humana');
     const fechar = botao('Fechar', 'p', () => j.close());
+    const semTipo = () => [h('span', { 'aria-hidden': 'true' }, '—'), h('span', { class: 'sr' }, 'sem tipo')];
+    const FORA = 'Sem fator: fora da soma';
+    const naoCadastrados = [...new Set((semFator || []).filter(c => codigoValido(c) && !agenteDe(c)))].slice(0, 5);
+    const catSemFator = catalogo().some(a => !a.fator);
+    const linhasCat = catalogo().map(a => h('tr', null, h('td', null, a.nome),
+      h('td', null, a.fator && a.familia ? FAMILIAS[a.familia] : semTipo()),
+      h('td', { class: 'n' }, a.fator ? '× ' + a.fator : FORA)));
+    const linhasPend = naoCadastrados.map(c => h('tr', null,
+      h('td', null, h('span', { class: 'mono' }, c), h('span', { class: 'pend-rot' }, h('span', { 'aria-hidden': 'true' }, '⚠ '), 'Ainda não cadastrado')),
+      h('td', null, semTipo()), h('td', { class: 'n' }, FORA)));
+    const nota = naoCadastrados.length ? 'Agente ainda não cadastrado fica sem fator e fora da soma. Quando for cadastrado, recebe o fator do seu tipo de entrega.'
+      : catSemFator ? 'Papel sem fator fica fora da soma.' : null;
     j.trocar('Como calculamos as horas de uma squad humana',
       h('p', null, TEXTO_ESTIMATIVA),
-      h('p', null, 'Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.'),
+      h('p', null, TEXTO_CONTA),
+      h('p', null, TEXTO_PREMISSA),
+      h('p', null, TEXTO_NAO_MEDE),
       h('table', { class: 'fatores' },
-        h('caption', { class: 'sr' }, 'Fator de cada papel'),
-        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Papel'), h('th', { scope: 'col', class: 'n' }, 'Fator'))),
-        h('tbody', null, catalogo().map(a => h('tr', null, h('td', null, a.nome),
-          h('td', { class: 'n' }, a.fator ? '× ' + a.fator : 'sem fator: fica fora da soma (sem estimativa)'))))),
+        h('caption', { class: 'sr' }, 'Tipo de entrega e fator de cada papel'),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Papel'), h('th', { scope: 'col' }, 'Tipo de entrega'), h('th', { scope: 'col', class: 'n' }, 'Fator'))),
+        h('tbody', null, linhasCat, linhasPend)),
+      nota ? h('p', { class: 'nota-fora' }, nota) : null,
       h('div', { class: 'botoes' }, fechar));
     fechar.focus();
   }

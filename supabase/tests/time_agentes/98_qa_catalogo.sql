@@ -59,16 +59,16 @@ create function pg_temp.vit_foto() returns jsonb language sql as $$
 $$;
 -- a lista do arquivo do catálogo, mais itens
 create function pg_temp.base() returns jsonb language sql immutable as $$ select $j$[
-  {"codigo": "product-owner", "nome": "Product Owner", "apoio": "Escreve os requisitos", "fator": 22, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "cientista-de-dados", "nome": "Cientista de dados", "apoio": "Métricas e análises", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "go-to-market", "nome": "Go-to-market", "apoio": "Cliente, preço e funil", "fator": 115, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "arquiteto", "nome": "Arquiteto", "apoio": "Propõe opções e registra ADRs", "fator": 63, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "ux-ui", "nome": "UX/UI", "apoio": "Desenha as telas e o visual", "fator": 80, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "dev-backend", "nome": "Dev Backend/DBA", "apoio": "Banco, regras de acesso, testes", "fator": 36, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "dev-frontend", "nome": "Dev Frontend", "apoio": "Constrói as telas", "fator": 52, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "qa-revisor", "nome": "QA", "apoio": "Confere contra os requisitos", "fator": 31, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "seguranca-lgpd", "nome": "Segurança/LGPD", "apoio": "Revisa riscos e dados pessoais", "fator": 60, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "devops", "nome": "DevOps", "apoio": "Esteira: verifica o PR e publica", "fator": 75, "ciclo": "aprovado", "dono": null, "versao": null}
+  {"codigo": "product-owner", "nome": "Product Owner", "apoio": "Escreve os requisitos", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "cientista-de-dados", "nome": "Cientista de dados", "apoio": "Métricas e análises", "fator": 50, "familia": "misto", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "go-to-market", "nome": "Go-to-market", "apoio": "Cliente, preço e funil", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "arquiteto", "nome": "Arquiteto", "apoio": "Propõe opções e registra ADRs", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "ux-ui", "nome": "UX/UI", "apoio": "Desenha as telas e o visual", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "dev-backend", "nome": "Dev Backend/DBA", "apoio": "Banco, regras de acesso, testes", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "dev-frontend", "nome": "Dev Frontend", "apoio": "Constrói as telas", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "qa-revisor", "nome": "QA", "apoio": "Confere contra os requisitos", "fator": 50, "familia": "misto", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "seguranca-lgpd", "nome": "Segurança/LGPD", "apoio": "Revisa riscos e dados pessoais", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "devops", "nome": "DevOps", "apoio": "Esteira: verifica o PR e publica", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}
 ]$j$::jsonb $$;
 
 update time_agentes.atividade_config set vitrine_ligada = true;
@@ -180,7 +180,7 @@ insert into _r select 'q6_cria', pg_temp.av('inicio', 'zz-direto-aposentado', 'q
 select pg_temp.dono();
 select pg_temp.ex('zz-direto-aposentado', 'ok', now() - interval '1 day', 60, 'q6b');
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(
-  '{"codigo": "zz-direto-aposentado", "nome": "ZZ Nome Aposentado", "apoio": "ZZ Apoio Aposentado", "fator": 3, "ciclo": "aposentado", "dono": "ZZ Area Q6", "versao": "6.6.6"}'::jsonb));
+  '{"codigo": "zz-direto-aposentado", "nome": "ZZ Nome Aposentado", "apoio": "ZZ Apoio Aposentado", "fator": 50, "familia": "misto", "ciclo": "aposentado", "dono": "ZZ Area Q6", "versao": "6.6.6"}'::jsonb));
 select pg_temp.sem_foto();
 select time_agentes._foto_avancar(now());
 update time_agentes.atividade_config set vitrine_ligada = false;
@@ -206,8 +206,8 @@ select pg_temp.dono();
 select pg_temp.ex('zz-vira-agente', 'ok', now(), 30, 'q7b');
 insert into _r select 'q7_antes', pg_temp.vit();
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(
-  '{"codigo": "zz-direto-aposentado", "nome": "ZZ Nome Aposentado", "apoio": "ZZ Apoio Aposentado", "fator": 3, "ciclo": "aposentado", "dono": "ZZ Area Q6", "versao": "6.6.6"}'::jsonb,
-  '{"codigo": "zz-vira-agente", "nome": "Agente Cadastrado", "apoio": "Era pendente", "fator": null, "ciclo": "piloto", "dono": null, "versao": null}'::jsonb));
+  '{"codigo": "zz-direto-aposentado", "nome": "ZZ Nome Aposentado", "apoio": "ZZ Apoio Aposentado", "fator": 50, "familia": "misto", "ciclo": "aposentado", "dono": "ZZ Area Q6", "versao": "6.6.6"}'::jsonb,
+  '{"codigo": "zz-vira-agente", "nome": "Agente Cadastrado", "apoio": "Era pendente", "fator": null, "familia": null, "ciclo": "piloto", "dono": null, "versao": null}'::jsonb));
 insert into _r select 'q7_depois', pg_temp.vit();
 insert into _chk(teste, obtido, esperado) values
  ('CA-44: antes, só em outros e sem o código; depois de cadastrado, as execuções guardadas aparecem no nome dele (agora e hoje)',

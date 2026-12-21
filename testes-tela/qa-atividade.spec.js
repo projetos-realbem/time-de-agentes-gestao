@@ -1,7 +1,7 @@
 // QA da fase 2 (atividade dos agentes): casos que o atividade.spec.js não cobre.
 // Mesmo padrão: Supabase simulado por page.route, dados fictícios (apelidos QZ, e-mails em example.com), nada vai à rede.
 const { test, expect } = require('@playwright/test');
-const { montar, entrarComSenha, conferirArmazenamento, PAGINA, CODIGO } = require('./simulador');
+const { montar, catalogoSemFator, entrarComSenha, conferirArmazenamento, PAGINA, CODIGO } = require('./simulador');
 
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
 const T0 = Date.now();
@@ -46,15 +46,15 @@ test.afterEach(async () => {
 });
 
 test('estimativa com 100 h ou mais vira "N h"; papel desconhecido e cientista não entram; só duração ok', async ({ page }) => {
-  // QA: 14.400 s ok × 31 = 446.400 s; DevOps: 3.600 s ok × 75 = 270.000 s; total 716.400 s = 199 h.
-  // duracao_seg (inclui falhas) é maior que a ok e não pode entrar na conta.
-  await entrar(page, GESTOR, { atividade_resumo: resumo([
+  // QA: 14.400 s ok × 50 = 720.000 s; DevOps: 3.600 s ok × 40 = 144.000 s; total 864.000 s = 240 h.
+  // duracao_seg (inclui falhas) é maior que a ok e não pode entrar na conta. O cientista vem sem fator (exceção).
+  await entrar(page, GESTOR, { atividade_resumo: Object.assign({ catalogo: catalogoSemFator('cientista-de-dados') }, resumo([
     agente('qa-revisor', { execucoes: 5, ok: 4, falhou: 1, duracao_seg: 20000, com_duracao: 5, duracao_ok_seg: 14400 }),
     agente('devops', { execucoes: 1, ok: 1, duracao_seg: 3600, com_duracao: 1, duracao_ok_seg: 3600 }),
     agente('cientista-de-dados', { execucoes: 1, ok: 1, duracao_seg: 999, com_duracao: 1, duracao_ok_seg: 999 }),
-    agente('qz-desconhecido', { execucoes: 1, ok: 1, duracao_seg: 7777, com_duracao: 1, duracao_ok_seg: 7777 })]) }, '#/fluxo');
-  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.valor')).toHaveText('199 h');
-  await expect(page.getByRole('link', { name: /^DevOps: .*Estimativa de squad humana: 75 h 00 min\./ })).toBeVisible();
+    agente('qz-desconhecido', { execucoes: 1, ok: 1, duracao_seg: 7777, com_duracao: 1, duracao_ok_seg: 7777 })])) }, '#/fluxo');
+  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.valor')).toHaveText('240 h');
+  await expect(page.getByRole('link', { name: /^DevOps: .*Estimativa de squad humana: 40 h 00 min\./ })).toBeVisible();
 });
 
 test('Registro: sem botão de exportar, nem com filtro de apelido (decisão do dono: sem exportação)', async ({ page }) => {

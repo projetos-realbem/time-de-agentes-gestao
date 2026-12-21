@@ -23,21 +23,25 @@ const EMAIL = 'pessoa@example.com';
 const SENHA = 'senha-de-teste';
 const CODIGO = '123456';
 
-// Catálogo dos testes (contrato v2, 2.1 e 4.1): os dez agentes de hoje, na ordem do fluxo, com os
-// fatores atuais. A governança (ciclo, dono, versão) vem como o banco manda, para provar que a página
-// não mostra; os testes que precisam conferem com valores inconfundíveis.
+// Catálogo dos testes (contrato v2, 2.1 e 4.1; adendo do campo familia, 2.4): os dez agentes de hoje, na
+// ordem do fluxo, com os fatores por tipo de entrega (ADR 0005: documento 60, código 40, misto 50) e a
+// família. A governança (ciclo, dono, versão) vem como o banco manda, para provar que a página não mostra;
+// os testes que precisam conferem com valores inconfundíveis. O caso de papel sem fator (exceção) é montado
+// em cada teste, trocando fator e família de um item por null (catalogoSemFator).
 const CATALOGO = [
-  ['product-owner', 'Product Owner', 'Escreve os requisitos', 22],
-  ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', null],
-  ['go-to-market', 'Go-to-market', 'Cliente, preço e funil', 115],
-  ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs', 63],
-  ['ux-ui', 'UX/UI', 'Desenha as telas e o visual', 80],
-  ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes', 36],
-  ['dev-frontend', 'Dev Frontend', 'Constrói as telas', 52],
-  ['qa-revisor', 'QA', 'Confere contra os requisitos', 31],
-  ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais', 60],
-  ['devops', 'DevOps', 'Esteira: verifica o PR e publica', 75]
-].map(([codigo, nome, apoio, fator]) => ({ codigo, nome, apoio, fator, ativo: true, ciclo: 'aprovado', dono: null, versao: null }));
+  ['product-owner', 'Product Owner', 'Escreve os requisitos', 60, 'documento'],
+  ['cientista-de-dados', 'Cientista de dados', 'Métricas e análises', 50, 'misto'],
+  ['go-to-market', 'Go-to-market', 'Cliente, preço e funil', 60, 'documento'],
+  ['arquiteto', 'Arquiteto', 'Propõe opções e registra ADRs', 60, 'documento'],
+  ['ux-ui', 'UX/UI', 'Desenha as telas e o visual', 60, 'documento'],
+  ['dev-backend', 'Dev Backend/DBA', 'Banco, regras de acesso, testes', 40, 'codigo'],
+  ['dev-frontend', 'Dev Frontend', 'Constrói as telas', 40, 'codigo'],
+  ['qa-revisor', 'QA', 'Confere contra os requisitos', 50, 'misto'],
+  ['seguranca-lgpd', 'Segurança/LGPD', 'Revisa riscos e dados pessoais', 60, 'documento'],
+  ['devops', 'DevOps', 'Esteira: verifica o PR e publica', 40, 'codigo']
+].map(([codigo, nome, apoio, fator, familia]) => ({ codigo, nome, apoio, fator, familia, ativo: true, ciclo: 'aprovado', dono: null, versao: null }));
+// o catálogo com os códigos dados sem fator e sem família (a exceção do ADR 0005, item 7)
+const catalogoSemFator = (...codigos) => CATALOGO.map(a => (codigos.includes(a.codigo) ? Object.assign({}, a, { fator: null, familia: null }) : a));
 // o catálogo como a vitrine pública manda: só ativos, só código, nome e apoio (contrato, 3.2)
 const catalogoVitrine = lista => (lista || CATALOGO).filter(a => a.ativo !== false).map(a => ({ codigo: a.codigo, nome: a.nome, apoio: a.apoio }));
 const tem = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -265,4 +269,4 @@ async function instalarRelogio(page, opcoes) {
   await page.addInitScript(() => { try { performance.getEntriesByType = t => window.__tipoNavReal(t); } catch (e) { /* segue */ } });
 }
 
-module.exports = { montar, CATALOGO, catalogoVitrine, resumoContrato, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
+module.exports = { montar, CATALOGO, catalogoSemFator, catalogoVitrine, resumoContrato, execucoesContrato, entrarComSenha, armazenamento, conferirArmazenamento, sessaoGuardada, instalarRelogio, CHAVE, CHAVE_USO, PAGINA, USER_ID, EMAIL, SENHA, CODIGO };
