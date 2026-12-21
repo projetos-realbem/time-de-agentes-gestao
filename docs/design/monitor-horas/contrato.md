@@ -4,6 +4,8 @@ Arquiteto, 18/12/2026, **versão 2**. Para o Dev Backend, o Dev Frontend, o QA e
 
 Decisões que este contrato cumpre: `docs/adr/0001` a `0004`. Tela: `mockup.html` (seção "Opção A: estados novos"), `mockup-gestao-pendente.html` e `proposta.md` versão 4, aprovados pelo dono em 18/12/2026. Parecer: `parecer-seguranca.md` (aprovado com ressalvas). Opções estudadas: `arquitetura-catalogo.md`.
 
+> **Adendo de 21/12/2026: campo `familia` (ADR 0005).** O catálogo ganhou o campo `familia` (tipo de entrega do papel), com a migration `g`. Mudam, em relação a este contrato: os campos de cada item do arquivo e de `_catalogo_gravar` (2.3: de sete para oito), a tabela `agentes` (2.1), o `catalogo` da gestão (4.1 e 4.2: ganha `familia`), a janela "Como calculamos" (4.1) e os fatores citados como exemplo (agora 60, 40 e 50). A vitrine (seção 3) não muda. Está tudo em `docs/design/fatores/contrato-familia.md`; **onde os dois documentos disserem coisas diferentes, vale o adendo.** O texto abaixo fica como foi escrito em 18/12/2026.
+
 Este documento descreve formas e regras, não código. Onde aparece SQL ou JSON, é exemplo de formato. **Os textos de tela não são repetidos aqui: valem os da `proposta.md` versão 4.** Este contrato diz de que dado cada texto sai.
 
 ## 0. O que mudou da versão 1 para a 2

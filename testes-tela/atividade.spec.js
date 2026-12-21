@@ -2,7 +2,7 @@
 // Mesmo padrão dos outros: Supabase simulado por page.route, dados fictícios (apelidos de bicho, e-mails em
 // example.com), nada vai à rede. Contrato: time_agentes/LEIAME.md (fase 2) e a migration 20261215e.
 const { test, expect } = require('@playwright/test');
-const { montar, execucoesContrato, entrarComSenha, conferirArmazenamento, instalarRelogio, PAGINA, USER_ID, CODIGO } = require('./simulador');
+const { montar, CATALOGO, catalogoSemFator, execucoesContrato, entrarComSenha, conferirArmazenamento, instalarRelogio, PAGINA, USER_ID, CODIGO } = require('./simulador');
 
 const OUTRO = '00000000-0000-4000-8000-000000000002';
 const FATOR = { id: '00000000-0000-4000-8000-0000000000e1', factor_type: 'totp', status: 'verified', friendly_name: 'Painel 01/12 10:00' };
@@ -21,8 +21,9 @@ const ADMIN = { admin_painel: true, ve_atividade: true, atividade_alerta: false,
 const agente = (codigo, o) => Object.assign({ agente: codigo, execucoes: 0, ok: 0, falhou: 0, interrompido: 0, sem_sinal: 0, rodando: 0,
   duracao_seg: 0, com_duracao: 0, duracao_ok_seg: 0, ultima_inicio: iso(3 * H) }, o);
 // Totais do resumo cheio: 26 execuções, 21 concluídas, 3 não concluídas (24 terminadas: 88%), 11.640 s de trabalho em 23
-// execuções com duração; estimativa = 1800×22 (PO) + 120×63 (arquiteto) + 7200×31 (QA) = 270.360 s = 75 h 06 min.
-// O cientista de dados (600 s concluídos) fica fora: não tem fator.
+// execuções com duração. No teste "Fluxo com dados", o catálogo vem com o cientista de dados sem fator (a exceção
+// do ADR 0005): estimativa = 1800×60 (PO) + 120×60 (arquiteto) + 7200×50 (QA) = 475.200 s = 132 h; o cientista
+// (600 s concluídos) fica fora.
 const AGENTES_CHEIO = [
   agente('arquiteto', { execucoes: 3, ok: 3, duracao_seg: 120, com_duracao: 3, duracao_ok_seg: 120 }),
   agente('cientista-de-dados', { execucoes: 2, ok: 2, duracao_seg: 600, com_duracao: 2, duracao_ok_seg: 600 }),
@@ -82,6 +83,14 @@ const esconderAba = (page, oculto) => page.evaluate(o => {
 // para conferir que NADA foi pedido: dá tempo a um pedido que já tenha saído chegar ao simulador
 const assentar = page => page.waitForTimeout(400);
 const AUTORIA = 'Estes registros vêm das máquinas sem prova de autoria; não servem para atribuir um fato a uma pessoa.';
+// "Como calculamos" (mockup docs/design/fatores/mockup-como-calculamos.html, textos exatos aprovados em 21/12/2026)
+const TEXTOS_COMO = [
+  'É uma estimativa, não uma medição. Serve só para mostrar a ordem de grandeza do uso da ferramenta.',
+  'Conta, em cada papel: duração somada das execuções concluídas no período × fator do papel. O total soma os papéis que têm fator. Nunca é calculada por apelido.',
+  'O fator é uma premissa, não foi medido. Diz quantas horas uma pessoa levaria, sem IA, para cada hora de trabalho do agente. Depende do tipo de entrega do papel: documento × 60, misto × 50, código × 40. O resultado pode errar em 2 a 3 vezes, para mais ou para menos.',
+  'Não serve para avaliar pessoas. Também não mede horas economizadas: não desconta o tempo de quem pede, revisa e corrige o trabalho dos agentes.'];
+const NOTA_PENDENTE = 'Agente ainda não cadastrado fica sem fator e fora da soma. Quando for cadastrado, recebe o fator do seu tipo de entrega.';
+const NOTA_PAPEL = 'Papel sem fator fica fora da soma.';
 
 test.afterEach(async () => {
   if (!pagina || pagina.isClosed()) return;
@@ -155,7 +164,7 @@ test('administrador sem o papel de gestor também vê a atividade', async ({ pag
 // ---------------------------------------------------------------------------------------------
 test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, agentes na ordem do fluxo e por projeto', async ({ page }) => {
   // agente-novo: código fora do catálogo (pendente), com execução concluída
-  await entrar(page, GESTOR, { atividade_resumo: resumo({ agentes: AGENTES_CHEIO.concat([agente('agente-novo', { execucoes: 1, ok: 1, duracao_seg: 60, com_duracao: 1, duracao_ok_seg: 60 })]),
+  await entrar(page, GESTOR, { atividade_resumo: resumo({ catalogo: catalogoSemFator('cientista-de-dados'), agentes: AGENTES_CHEIO.concat([agente('agente-novo', { execucoes: 1, ok: 1, duracao_seg: 60, com_duracao: 1, duracao_ok_seg: 60 })]),
     pendentes: [{ agente: 'agente-novo', apareceu_em: iso(2 * H), execucoes: 1 }] }) }, { hash: '#/fluxo' });
   await expect(page.getByText(AUTORIA)).toBeVisible();
   expect(chamadas('atividade_resumo')[0].args).toEqual({ p_dias: 30, p_atualizacao: false });
@@ -173,16 +182,18 @@ test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, ag
   await expect(cartaoNum(page, 'Horas de trabalho dos agentes').locator('.valor')).toHaveText('3 h 15 min');
   // estimativa pronta do banco; os papéis sem fator (cientista de dados e o pendente, como código) ficam fora
   const est7 = cartaoNum(page, 'Horas de uma squad humana (estimativa)');
-  await expect(est7.locator('.valor')).toHaveText('75 h 06 min');
+  await expect(est7.locator('.valor')).toHaveText('132 h');
   await expect(est7.locator('.bloco')).toHaveText('Não inclui Cientista de dados e agente-novo, sem fator. ');
   await expect(est7.locator('.bloco .mono')).toHaveText('agente-novo');
   await expect(est7).not.toContainText('Sem o Cientista de dados');
   await est7.getByRole('button', { name: 'Como calculamos a estimativa de horas de uma squad humana' }).click();
   const jan = page.getByRole('dialog', { name: 'Como calculamos as horas de uma squad humana' });
-  await expect(jan.getByText('Estimativa, não medição: duração das execuções concluídas × fator do papel, calibrado pela mediana das estimativas manuais do painel antigo. Serve para dimensionar o uso da ferramenta, não para avaliar pessoas.')).toBeVisible();
+  await expect(jan.locator('p').first()).toHaveText(TEXTOS_COMO[0]);
   const fatores = await jan.locator('tbody tr').evaluateAll(trs => trs.map(t => [...t.children].map(c => c.textContent).join(' = ')));
-  expect(fatores).toEqual(['Product Owner = × 22', 'Cientista de dados = sem fator: fica fora da soma (sem estimativa)', 'Go-to-market = × 115', 'Arquiteto = × 63',
-    'UX/UI = × 80', 'Dev Backend/DBA = × 36', 'Dev Frontend = × 52', 'QA = × 31', 'Segurança/LGPD = × 60', 'DevOps = × 75']);
+  expect(fatores).toEqual(['Product Owner = Documento = × 60', 'Cientista de dados = —sem tipo = Sem fator: fora da soma', 'Go-to-market = Documento = × 60',
+    'Arquiteto = Documento = × 60', 'UX/UI = Documento = × 60', 'Dev Backend/DBA = Código = × 40', 'Dev Frontend = Código = × 40', 'QA = Misto = × 50',
+    'Segurança/LGPD = Documento = × 60', 'DevOps = Código = × 40', 'agente-novo⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma']);
+  await expect(jan.locator('p.nota-fora')).toHaveText(NOTA_PENDENTE);
   await page.getByRole('button', { name: 'Fechar' }).click();
   await expect(est7.getByRole('button', { name: /Como calculamos/ })).toBeFocused();
   // agora: só agente, projeto e desde; nunca o apelido
@@ -195,7 +206,7 @@ test('Fluxo com dados: números, estimativa com a regra, "agora" sem apelido, ag
   // agentes: os dez do catálogo na ordem do fluxo, o pendente no fim
   const nomes = await page.locator('ul.agentes a.ag .nome').allTextContents();
   expect(nomes).toEqual(['Product Owner', 'Cientista de dados', 'Go-to-market', 'Arquiteto', 'UX/UI', 'Dev Backend/DBA', 'Dev Frontend', 'QA', 'Segurança/LGPD', 'DevOps', 'agente-novo']);
-  const qa = page.getByRole('link', { name: /^QA: 15 execuções nos últimos 30 dias, 11 concluídas, 3 não concluídas, 1 rodando agora\. Estimativa de squad humana: 62 h 00 min\. Ver as execuções\.$/ });
+  const qa = page.getByRole('link', { name: /^QA: 15 execuções nos últimos 30 dias, 11 concluídas, 3 não concluídas, 1 rodando agora\. Estimativa de squad humana: 100 h\. Ver as execuções\.$/ });
   await expect(qa).toHaveClass(/rodando/);
   await expect(qa.locator('.luz')).toHaveText('Rodando');
   await expect(page.getByRole('link', { name: /^Cientista de dados: .*Estimativa de squad humana: sem estimativa\./ })).toBeVisible();
@@ -238,6 +249,154 @@ test('Fluxo do administrador: link para cadastrar pastas e "Avalie trocar a chav
   await expect(page.getByText(/Avalie trocar a chave de envio\./)).toBeVisible();
 });
 
+// ---------------------------------------------------------------------------------------------
+// "Como calculamos": tipo de entrega e fator de cada papel (contrato do campo familia, 4 e 6.2)
+// ---------------------------------------------------------------------------------------------
+const COM_DURACAO = c => agente(c, { execucoes: 1, ok: 1, duracao_seg: 60, com_duracao: 1, duracao_ok_seg: 60 });
+async function abrirComo(page, o) {
+  await entrar(page, GESTOR, { atividade_resumo: resumo(o) }, { hash: '#/fluxo' });
+  await cartaoNum(page, 'Horas de uma squad humana (estimativa)').getByRole('button', { name: 'Como calculamos a estimativa de horas de uma squad humana' }).click();
+  const jan = page.getByRole('dialog', { name: 'Como calculamos as horas de uma squad humana' });
+  await expect(jan).toBeVisible();
+  return jan;
+}
+const linhasComo = jan => jan.locator('tbody tr').evaluateAll(trs => trs.map(t => [...t.children].map(c => c.textContent).join(' = ')));
+const TABELA_PADRAO = ['Product Owner = Documento = × 60', 'Cientista de dados = Misto = × 50', 'Go-to-market = Documento = × 60', 'Arquiteto = Documento = × 60',
+  'UX/UI = Documento = × 60', 'Dev Backend/DBA = Código = × 40', 'Dev Frontend = Código = × 40', 'QA = Misto = × 50', 'Segurança/LGPD = Documento = × 60', 'DevOps = Código = × 40'];
+
+test('Como calculamos: quatro parágrafos do mockup, cabeçalhos, legenda, uma linha por papel na ordem e sem frase embaixo; o tipo só aparece na janela', async ({ page }) => {
+  const jan = await abrirComo(page, {});
+  await expect(jan.locator('p:not(.nota-fora)')).toHaveText(TEXTOS_COMO);
+  await expect(page.getByText(/calibrado pela mediana/)).toHaveCount(0);
+  await expect(jan.locator('table caption')).toHaveText('Tipo de entrega e fator de cada papel');
+  await expect(jan.locator('table caption')).toHaveClass(/\bsr\b/);
+  await expect(jan.getByRole('columnheader')).toHaveText(['Papel', 'Tipo de entrega', 'Fator']);
+  await expect(jan.getByRole('table', { name: 'Tipo de entrega e fator de cada papel' })).toBeVisible();
+  expect(await linhasComo(jan)).toEqual(TABELA_PADRAO);
+  await expect(jan.locator('.nota-fora')).toHaveCount(0);
+  await expect(jan.locator('.pend-rot')).toHaveCount(0);
+  // foco em "Fechar"; Esc fecha e devolve o foco ao botão
+  await expect(jan.getByRole('button', { name: 'Fechar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Como calculamos a estimativa de horas de uma squad humana' })).toBeFocused();
+  // fora da janela, a família não aparece em texto nem em atributo
+  const html = await page.evaluate(() => document.documentElement.outerHTML);
+  expect(html).not.toMatch(/familia|Tipo de entrega|\bDocumento\b|\bdocumento\b|\bMisto\b|\bmisto\b/);
+  // o texto do cartão não muda (sem papel sem fator, sem frase)
+  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.bloco')).toHaveCount(0);
+});
+
+test('Como calculamos: a página não deduz o tipo pelo fator nem o fator pelo tipo', async ({ page }) => {
+  const cat = CATALOGO.map(a => (a.codigo === 'dev-frontend' ? Object.assign({}, a, { fator: 60, familia: 'codigo' })
+    : a.codigo === 'product-owner' ? Object.assign({}, a, { fator: 40, familia: 'documento' }) : a.codigo === 'qa-revisor' ? Object.assign({}, a, { fator: 61 }) : a));
+  const jan = await abrirComo(page, { catalogo: cat });
+  const linhas = await linhasComo(jan);
+  expect(linhas[0]).toBe('Product Owner = Documento = × 40');
+  expect(linhas[6]).toBe('Dev Frontend = Código = × 60');
+  expect(linhas[7]).toBe('QA = Misto = × 61');
+  // o parágrafo 3 é texto fixo, não montado a partir do catálogo
+  await expect(jan.locator('p').nth(2)).toHaveText(TEXTOS_COMO[2]);
+});
+
+test('Como calculamos: família ausente, null ou desconhecida (banco sem o campo) vira "—" com "sem tipo", sem erro de carga', async ({ page }) => {
+  // banco antigo: nenhum item tem a chave familia
+  const antigo = CATALOGO.map(a => { const b = Object.assign({}, a); delete b.familia; return b; });
+  const jan = await abrirComo(page, { catalogo: antigo });
+  await expect(page.getByText(/Não foi possível carregar/)).toHaveCount(0);
+  expect(await linhasComo(jan)).toEqual(TABELA_PADRAO.map(l => l.replace(/ = (Documento|Código|Misto) = /, ' = —sem tipo = ')));
+  const tipo = jan.locator('tbody tr').first().locator('td').nth(1);
+  await expect(tipo.locator('[aria-hidden="true"]')).toHaveText('—');
+  await expect(tipo.locator('.sr')).toHaveText('sem tipo');
+  await expect(jan.locator('.nota-fora')).toHaveCount(0);
+});
+
+test('Como calculamos: valores de família fora dos três (null, maiúscula, acento, vazio, número, outro texto) viram "—"', async ({ page }) => {
+  const trocas = { 'product-owner': null, 'cientista-de-dados': 'Misto', 'go-to-market': 'documento ', arquiteto: '', 'ux-ui': 7, 'dev-backend': 'código',
+    'dev-frontend': { x: 1 }, 'qa-revisor': 'toString', 'seguranca-lgpd': '<b>documento</b>' };
+  const cat = CATALOGO.map(a => (Object.prototype.hasOwnProperty.call(trocas, a.codigo) ? Object.assign({}, a, { familia: trocas[a.codigo] }) : a));
+  const jan = await abrirComo(page, { catalogo: cat });
+  expect(await linhasComo(jan)).toEqual(['Product Owner = —sem tipo = × 60', 'Cientista de dados = —sem tipo = × 50', 'Go-to-market = —sem tipo = × 60',
+    'Arquiteto = —sem tipo = × 60', 'UX/UI = —sem tipo = × 60', 'Dev Backend/DBA = —sem tipo = × 40', 'Dev Frontend = —sem tipo = × 40', 'QA = —sem tipo = × 50',
+    'Segurança/LGPD = —sem tipo = × 60', 'DevOps = Código = × 40']);
+  await expect(jan.locator('b')).toHaveCount(0);
+});
+
+test('Como calculamos: papel do catálogo sem fator tem "—" (mesmo com família) e "Sem fator: fora da soma", e a frase de papel sem fator', async ({ page }) => {
+  const cat = CATALOGO.map(a => (a.codigo === 'cientista-de-dados' ? Object.assign({}, a, { fator: null, familia: 'misto' }) : a));
+  const jan = await abrirComo(page, { catalogo: cat, agentes: [COM_DURACAO('cientista-de-dados'), COM_DURACAO('qa-revisor')] });
+  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.bloco')).toHaveText('Não inclui Cientista de dados, sem fator. ');
+  const linhas = await linhasComo(jan);
+  expect(linhas).toHaveLength(10);
+  expect(linhas[1]).toBe('Cientista de dados = —sem tipo = Sem fator: fora da soma');
+  await expect(jan.locator('.pend-rot')).toHaveCount(0);
+  await expect(jan.locator('p.nota-fora')).toHaveText(NOTA_PAPEL);
+});
+
+test('Como calculamos: agente não cadastrado em sem_fator ganha linha no fim (código mono, marca, "—", sem fator) e a frase do cadastro', async ({ page }) => {
+  const jan = await abrirComo(page, { agentes: [COM_DURACAO('qa-revisor'), COM_DURACAO('suporte')], pendentes: [{ agente: 'suporte', apareceu_em: iso(H), execucoes: 1 }] });
+  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.bloco')).toHaveText('Não inclui suporte, sem fator. ');
+  expect(await linhasComo(jan)).toEqual(TABELA_PADRAO.concat(['suporte⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma']));
+  const ultima = jan.locator('tbody tr').last();
+  await expect(ultima.locator('td').first().locator('.mono')).toHaveText('suporte');
+  await expect(ultima.locator('.pend-rot')).toHaveText('⚠ Ainda não cadastrado');
+  await expect(ultima.locator('.pend-rot [aria-hidden="true"]')).toHaveText('⚠ ');
+  await expect(ultima.locator('td').nth(1).locator('.sr')).toHaveText('sem tipo');
+  await expect(ultima.locator('td').nth(2)).toHaveClass(/\bn\b/);
+  await expect(jan.locator('p.nota-fora')).toHaveText(NOTA_PENDENTE);
+});
+
+test('Como calculamos: papel sem fator e agente não cadastrado juntos: os dois aparecem e vale a frase do cadastro; a ordem do banco é mantida', async ({ page }) => {
+  const jan = await abrirComo(page, { catalogo: catalogoSemFator('devops'),
+    estimativa: { segundos: 3600, sem_fator: ['devops', 'juridico', 'suporte'] },
+    pendentes: [{ agente: 'suporte', apareceu_em: iso(H), execucoes: 1 }, { agente: 'juridico', apareceu_em: iso(2 * H), execucoes: 1 }] });
+  const linhas = await linhasComo(jan);
+  expect(linhas).toHaveLength(12);
+  expect(linhas[9]).toBe('DevOps = —sem tipo = Sem fator: fora da soma');
+  expect(linhas.slice(10)).toEqual(['juridico⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma', 'suporte⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma']);
+  await expect(jan.locator('p.nota-fora')).toHaveText(NOTA_PENDENTE);
+});
+
+test('Como calculamos: pendente que não está em sem_fator não ganha linha; código com sinais de HTML não ganha linha nem vira elemento', async ({ page }) => {
+  const jan = await abrirComo(page, { estimativa: { segundos: 3600, sem_fator: ['<img src=x>'] },
+    pendentes: [{ agente: 'suporte', apareceu_em: iso(H), execucoes: 0 }] });
+  const linhas = await linhasComo(jan);
+  expect(linhas).toEqual(TABELA_PADRAO);
+  expect(linhas.join('|')).not.toContain('suporte');
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+  await expect(jan.locator('.pend-rot')).toHaveCount(0);
+});
+
+// Sugestão S1 da Segurança (parecer de fatores): a janela usa o mesmo codigoValido() da faixa de pendentes; código fora
+// do formato do banco (minúsculas, números e hífen; 2 a 40 caracteres) não ganha linha de "ainda não cadastrado".
+test('Como calculamos: só código no formato válido ganha linha de não cadastrado (S1)', async ({ page }) => {
+  const jan = await abrirComo(page, { estimativa: { segundos: 3600,
+    sem_fator: ['<img src=x>', 'Suporte', 'a', 'x'.repeat(41), 'agente_novo', '-juridico', 'juridico-', 'juridico', 7, null, 'x'.repeat(40)] } });
+  const linhas = await linhasComo(jan);
+  expect(linhas.slice(0, 10)).toEqual(TABELA_PADRAO);
+  expect(linhas.slice(10)).toEqual(['juridico⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma',
+    'x'.repeat(40) + '⚠ Ainda não cadastrado = —sem tipo = Sem fator: fora da soma']);
+  await expect(jan.locator('p.nota-fora')).toHaveText(NOTA_PENDENTE);
+  await expect(page.locator('img[src="x"]')).toHaveCount(0);
+});
+
+test('Como calculamos em 375 px: sem rolagem lateral; com 5 não cadastrados (15 linhas) a janela rola por dentro; no máximo 5', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  const pend = ['agente-a', 'agente-b', 'agente-c', 'agente-d', 'agente-e', 'agente-f'];
+  const jan = await abrirComo(page, { estimativa: { segundos: 3600, sem_fator: pend }, pendentes: pend.map(a => ({ agente: a, apareceu_em: iso(H), execucoes: 1 })) });
+  await expect(jan.locator('tbody tr')).toHaveCount(15);
+  await expect(jan.locator('tbody tr').last()).toContainText('agente-e');
+  const medidas = await jan.evaluate(d => ({ sw: d.scrollWidth, cw: d.clientWidth, sh: d.scrollHeight, ch: d.clientHeight, w: d.getBoundingClientRect().width,
+    doc: document.documentElement.scrollWidth }));
+  expect(medidas.sw).toBeLessThanOrEqual(medidas.cw);
+  expect(medidas.w).toBeLessThanOrEqual(375);
+  expect(medidas.doc).toBeLessThanOrEqual(375);
+  expect(medidas.sh).toBeGreaterThan(medidas.ch);
+  const fechar = jan.getByRole('button', { name: 'Fechar' });
+  await expect(fechar).toBeFocused();
+  expect((await fechar.boundingBox()).height).toBeGreaterThanOrEqual(44);
+});
+
 test('Fluxo com pouco dado: sem percentual abaixo de 10 terminadas e sem barra com um agente só', async ({ page }) => {
   await entrar(page, GESTOR, { atividade_resumo: resumo({ agora: [], projetos: [{ projeto: 'rudder-pm', projeto_nome: 'Rudder PM', execucoes: 3, ok: 2, nao_concluidas: 1, rodando: 0, duracao_seg: 300, ultima_inicio: iso(H) }],
     agentes: [agente('dev-frontend', { execucoes: 3, ok: 2, falhou: 1, duracao_seg: 300, com_duracao: 3, duracao_ok_seg: 200 })] }) }, { hash: '#/fluxo' });
@@ -246,9 +405,9 @@ test('Fluxo com pouco dado: sem percentual abaixo de 10 terminadas e sem barra c
   await expect(page.locator('ul.agentes .barra')).toHaveCount(0);
   await expect(page.getByText('Nenhum agente rodando agora.')).toBeVisible();
   await expect(cartaoNum(page, 'Rodando agora')).toContainText('Nenhum agente rodando');
-  // 200 s × 52 = 10.400 s
-  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.valor')).toHaveText('2 h 53 min');
-  await expect(page.getByRole('link', { name: /^Dev Frontend:/ })).toContainText('Estimativa de squad humana: 2 h 53 min');
+  // 200 s × 40 = 8.000 s
+  await expect(cartaoNum(page, 'Horas de uma squad humana (estimativa)').locator('.valor')).toHaveText('2 h 13 min');
+  await expect(page.getByRole('link', { name: /^Dev Frontend:/ })).toContainText('Estimativa de squad humana: 2 h 13 min');
 });
 
 test('Fluxo sem nenhuma execução, nunca: explica que o envio vem ligado, sem chave nem endereço, e sem números', async ({ page }) => {

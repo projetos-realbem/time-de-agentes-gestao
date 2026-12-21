@@ -85,7 +85,7 @@ test('estimativa vem pronta do banco: a página não multiplica (fator que não 
   // "Como calculamos" com os nomes e fatores do catálogo
   await est7.getByRole('button', { name: /Como calculamos/ }).click();
   const jan = page.getByRole('dialog', { name: 'Como calculamos as horas de uma squad humana' });
-  await expect(jan.locator('tbody tr').filter({ hasText: 'QA do banco' })).toHaveText('QA do banco× 99');
+  await expect(jan.locator('tbody tr').filter({ hasText: 'QA do banco' })).toHaveText('QA do bancoMisto× 99');
   await expect(jan.locator('tbody tr')).toHaveCount(10);
 });
 
@@ -178,7 +178,7 @@ test('1 pendente, administrador: título, data, execuções, o que acontece, cad
   const ps = fx.locator('.corpo > p');
   await expect(ps.nth(0)).toHaveText('Agente ainda não cadastrado: suporte. Apareceu em ' + fDMHv(p.apareceu_em) + ' · 4 execuções. As execuções dele estão guardadas e entram nos números, mas ele não aparece no Modo monitor e fica fora da estimativa de horas.');
   await expect(ps.nth(0).locator('code')).toHaveText('suporte');
-  await expect(ps.nth(1)).toHaveText('Para cadastrar: inclua o código no arquivo time_agentes/catalogo_agentes.sql, com nome, linha de apoio e fator, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele.');
+  await expect(ps.nth(1)).toHaveText('Para cadastrar: inclua o código no arquivo time_agentes/catalogo_agentes.sql, com nome, linha de apoio, fator e tipo de entrega, num PR. Depois do merge, aplique o arquivo no SQL Editor do Supabase. As execuções guardadas passam para o nome dele.');
   await expect(ps.nth(2)).toHaveText('Se o código for um engano, descarte no SQL Editor. Isso apaga as execuções guardadas dele.');
   await expect(fx.locator('.cmd-linha .cmd')).toHaveText("select time_agentes._pendente_descartar('suporte');");
   expect(await fx.locator('.cmd').evaluate(c => getComputedStyle(c).userSelect)).toBe('all');
@@ -212,7 +212,7 @@ test('3 pendentes, administrador: lista do mais novo ao mais antigo, com execuç
   await expect(linhas).toHaveText(PEND.slice(0, 3).map(p => p.agente + 'apareceu em ' + fDMHv(p.apareceu_em) + ' · ' + p.execucoes + (p.execucoes === 1 ? ' execução' : ' execuções') + 'Copiar comando'));
   await expect(fx).toContainText('As execuções deles estão guardadas e entram nos números, mas eles não aparecem no Modo monitor e ficam fora da estimativa de horas.');
   await expect(fx).not.toContainText('limite');
-  await expect(fx).toContainText('inclua os códigos no arquivo time_agentes/catalogo_agentes.sql');
+  await expect(fx).toContainText('inclua os códigos no arquivo time_agentes/catalogo_agentes.sql, com nome, linha de apoio, fator e tipo de entrega, num PR.');
   await expect(fx).toContainText('passam para o nome de cada um.');
   await expect(fx).toContainText('Se algum código for um engano, descarte no SQL Editor: "Copiar comando", na linha dele, já copia o comando com o código. Isso apaga as execuções guardadas dele. O formato é este, trocando código por um da lista:');
   await expect(fx.locator('.cmd')).toHaveText("select time_agentes._pendente_descartar('código');");

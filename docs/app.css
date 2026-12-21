@@ -324,6 +324,9 @@ details.como{margin-top:var(--e5)}
 .faixa .acao .btn.perigo{background:var(--bg)}
 .btn.mais{margin-top:var(--e3)}
 .fatores{margin:var(--e3) 0}
+/* "Como calculamos": agente ainda não cadastrado na tabela e a frase de baixo (mockup docs/design/fatores) */
+.fatores .pend-rot{display:block;font-size:13px;color:var(--warn);font-weight:600}
+.nota-fora{font-size:13px;color:var(--text-2);margin:0}
 .vitrine-ativ{margin-top:var(--e5)}
 .faixa .acao .btn.discreto{min-height:var(--toque)}
 /* rótulos dos números do cartão de agente: quebram só entre palavras; valores alinhados embaixo */

@@ -13,7 +13,14 @@
 --   F. recebimento: pendente, limite de 5, estouro:pendente, descarte, guarda
 --   G. foto (O1a): regra dos 3 (só com duração), acúmulo, sem sinal, mesma hora, quem avança;
 --      periodo_30d no corte e mínimo de 10 concluídas; ordem_30d
+--   H. família (migration 20261215g; docs/design/fatores/contrato-familia.md, 6.1):
+--      os dez e os valores por família; estado entre a migration e o arquivo;
+--      _catalogo_gravar com oito campos, regra "juntos" e um fator por família;
+--      regra da tabela; a gestão recebe; a vitrine e a foto não recebem; a conta não muda
 -- Dados fictícios (marcas ZZ). …05 recebe ve_atividade (gestor); …01 é administrador.
+-- Fator e família andam juntos e há um fator por família (contrato-familia 2.3): item
+-- com fator ganha a família do mesmo valor; para outros valores, pg_temp.fam troca a
+-- família inteira.
 -- =====================================================================
 create temp table _r(caso text primary key, r jsonb);
 grant all on _r to public;
@@ -21,25 +28,41 @@ update time_agentes.membros set ve_atividade = true where user_id = 'a0000000-00
 
 -- a lista do arquivo time_agentes/catalogo_agentes.sql (o teste A prova que é igual, pelo resumo)
 create function pg_temp.base() returns jsonb language sql immutable as $$ select $j$[
-  {"codigo": "product-owner", "nome": "Product Owner", "apoio": "Escreve os requisitos", "fator": 22, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "cientista-de-dados", "nome": "Cientista de dados", "apoio": "Métricas e análises", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "go-to-market", "nome": "Go-to-market", "apoio": "Cliente, preço e funil", "fator": 115, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "arquiteto", "nome": "Arquiteto", "apoio": "Propõe opções e registra ADRs", "fator": 63, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "ux-ui", "nome": "UX/UI", "apoio": "Desenha as telas e o visual", "fator": 80, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "dev-backend", "nome": "Dev Backend/DBA", "apoio": "Banco, regras de acesso, testes", "fator": 36, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "dev-frontend", "nome": "Dev Frontend", "apoio": "Constrói as telas", "fator": 52, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "qa-revisor", "nome": "QA", "apoio": "Confere contra os requisitos", "fator": 31, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "seguranca-lgpd", "nome": "Segurança/LGPD", "apoio": "Revisa riscos e dados pessoais", "fator": 60, "ciclo": "aprovado", "dono": null, "versao": null},
-  {"codigo": "devops", "nome": "DevOps", "apoio": "Esteira: verifica o PR e publica", "fator": 75, "ciclo": "aprovado", "dono": null, "versao": null}
+  {"codigo": "product-owner", "nome": "Product Owner", "apoio": "Escreve os requisitos", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "cientista-de-dados", "nome": "Cientista de dados", "apoio": "Métricas e análises", "fator": 50, "familia": "misto", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "go-to-market", "nome": "Go-to-market", "apoio": "Cliente, preço e funil", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "arquiteto", "nome": "Arquiteto", "apoio": "Propõe opções e registra ADRs", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "ux-ui", "nome": "UX/UI", "apoio": "Desenha as telas e o visual", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "dev-backend", "nome": "Dev Backend/DBA", "apoio": "Banco, regras de acesso, testes", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "dev-frontend", "nome": "Dev Frontend", "apoio": "Constrói as telas", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "qa-revisor", "nome": "QA", "apoio": "Confere contra os requisitos", "fator": 50, "familia": "misto", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "seguranca-lgpd", "nome": "Segurança/LGPD", "apoio": "Revisa riscos e dados pessoais", "fator": 60, "familia": "documento", "ciclo": "aprovado", "dono": null, "versao": null},
+  {"codigo": "devops", "nome": "DevOps", "apoio": "Esteira: verifica o PR e publica", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}
 ]$j$::jsonb $$;
 -- item i (1 = primeiro) da lista com os campos trocados
 create function pg_temp.troca(p_lista jsonb, p_i int, p_patch jsonb) returns jsonb language sql immutable as $$
   select jsonb_agg(case when o = p_i then e || p_patch else e end order by o) from jsonb_array_elements(p_lista) with ordinality x(e, o)
 $$;
+-- troca o fator de todos os itens de uma família (o valor vai como JSON: número ou outro tipo)
+create function pg_temp.fam(p_lista jsonb, p_familia text, p_fator jsonb) returns jsonb language sql immutable as $$
+  select jsonb_agg(case when e->>'familia' = p_familia then e || jsonb_build_object('fator', p_fator) else e end order by o)
+    from jsonb_array_elements(p_lista) with ordinality x(e, o)
+$$;
+-- mensagem do erro de _catalogo_gravar (nada fica gravado), ou 'ok' (também desfeito)
+create function pg_temp.motivo(p jsonb) returns text language plpgsql as $$
+begin
+  begin
+    perform time_agentes._catalogo_gravar(p);
+    raise exception 'RES:ok';
+  exception when others then
+    if sqlerrm = 'RES:ok' then return 'ok'; end if;
+    return sqlerrm;
+  end;
+end $$;
 -- item novo, válido, no fim da lista (com campos trocados ou sem um campo)
 create function pg_temp.item(p_patch jsonb default '{}') returns jsonb language sql immutable as $$
-  select '{"codigo": "zz-novo-teste", "nome": "Agente Novo", "apoio": "Faz testes", "fator": null, "ciclo": "piloto",
-           "dono": null, "versao": null}'::jsonb || p_patch
+  select '{"codigo": "zz-novo-teste", "nome": "Agente Novo", "apoio": "Faz testes", "fator": null, "familia": null,
+           "ciclo": "piloto", "dono": null, "versao": null}'::jsonb || p_patch
 $$;
 create function pg_temp.novo(p_patch jsonb default '{}') returns jsonb language sql immutable as $$
   select pg_temp.base() || jsonb_build_array(pg_temp.item(p_patch))
@@ -52,7 +75,7 @@ create function pg_temp.tenta(p jsonb) returns text language plpgsql as $$
 begin perform time_agentes._catalogo_gravar(p); return 'ok';
 exception when others then return 'erro'; end $$;
 create function pg_temp.agentes_txt() returns text language sql stable as $$
-  select string_agg(row(a.codigo, a.situacao, a.nome, a.apoio, a.ordem, a.fator, a.dono, a.versao, a.criado_em)::text, ';' order by a.codigo)
+  select string_agg(row(a.codigo, a.situacao, a.nome, a.apoio, a.ordem, a.fator, a.familia, a.dono, a.versao, a.criado_em)::text, ';' order by a.codigo)
     from time_agentes.agentes a
 $$;
 -- execução direta (fim = início + duração, nas terminadas)
@@ -95,12 +118,16 @@ grant execute on function pg_temp.av(text, text, text, text, text) to public;
 -- A. Depois da migration f e do arquivo (rodar.sh aplica o arquivo uma vez)
 -- =====================================================================
 insert into _chk(teste, obtido, esperado) values
- ('migration f + arquivo: os dez agentes aprovados, na ordem e com os fatores do app.js, dono e versão vazios',
+ ('migration f + arquivo: os dez agentes aprovados, na ordem e com o fator da família (ADR 0005), dono e versão vazios',
   (select string_agg(concat_ws(':', ordem, codigo, situacao, coalesce(fator::text, '-'), coalesce(dono, '-'), coalesce(versao, '-')),
                      ',' order by ordem) from time_agentes.agentes),
-  '1:product-owner:aprovado:22:-:-,2:cientista-de-dados:aprovado:-:-:-,3:go-to-market:aprovado:115:-:-,4:arquiteto:aprovado:63:-:-,'
-  || '5:ux-ui:aprovado:80:-:-,6:dev-backend:aprovado:36:-:-,7:dev-frontend:aprovado:52:-:-,8:qa-revisor:aprovado:31:-:-,'
-  || '9:seguranca-lgpd:aprovado:60:-:-,10:devops:aprovado:75:-:-'),
+  '1:product-owner:aprovado:60:-:-,2:cientista-de-dados:aprovado:50:-:-,3:go-to-market:aprovado:60:-:-,4:arquiteto:aprovado:60:-:-,'
+  || '5:ux-ui:aprovado:60:-:-,6:dev-backend:aprovado:40:-:-,7:dev-frontend:aprovado:40:-:-,8:qa-revisor:aprovado:50:-:-,'
+  || '9:seguranca-lgpd:aprovado:60:-:-,10:devops:aprovado:40:-:-'),
+ ('fatores por família (ADR 0005): documento 60, código 40, misto 50; nenhum dos dez sem fator',
+  (select string_agg(fator::text || '=' || codigos, ' ' order by fator desc) from
+     (select fator, string_agg(codigo, ',' order by ordem) codigos from time_agentes.agentes group by fator) f),
+  '60=product-owner,go-to-market,arquiteto,ux-ui,seguranca-lgpd 50=cientista-de-dados,qa-revisor 40=dev-backend,dev-frontend,devops'),
  ('migration f: já existe foto (corte, periodo_30d e ordem_30d gravados)',
   (select concat_ws('/', corte is not null, jsonb_typeof(periodo_30d), jsonb_array_length(ordem_30d)) from time_agentes.vitrine_foto), 't/object/10'),
  ('arquivo aplicado uma vez: uma linha em catalogo_aplicacoes, com 10 itens e resumo SHA-256; colunas sem pessoa',
@@ -111,6 +138,20 @@ insert into _chk(teste, obtido, esperado) values
  ('os dez nomes e linhas de apoio de hoje passam na regra de texto (inclusive a de 32 caracteres)',
   (select concat_ws('/', bool_and(time_agentes._texto_catalogo_valido(nome, 40) and time_agentes._texto_catalogo_valido(apoio, 60)),
                     max(char_length(apoio))) from time_agentes.agentes), 't/32');
+
+-- H1 e H2 (contrato-familia 6.1, casos 1 e 2): família depois da migration g e do arquivo
+insert into _chk(teste, obtido, esperado) values
+ ('H1 migration g + arquivo: cada um dos dez com a família da tabela do contrato (2.1) e o fator dela',
+  (select string_agg(concat_ws(':', codigo, coalesce(familia, '-'), coalesce(fator::text, '-')), ',' order by ordem)
+     from time_agentes.agentes),
+  'product-owner:documento:60,cientista-de-dados:misto:50,go-to-market:documento:60,arquiteto:documento:60,ux-ui:documento:60,'
+  || 'dev-backend:codigo:40,dev-frontend:codigo:40,qa-revisor:misto:50,seguranca-lgpd:documento:60,devops:codigo:40'),
+ ('H2 os fatores por família mudaram: atualizar o parágrafo 3 de ''Como calculamos'' (docs/app.js), que traz '
+  || '"documento × 60, misto × 50, código × 40" escrito, e o ADR 0005',
+  (select string_agg(familia || '=' || fatores, ',' order by familia)
+     from (select familia, string_agg(distinct fator::text, '|') fatores from time_agentes.agentes
+            where familia is not null group by familia) f),
+  'codigo=40,documento=60,misto=50');
 
 create temp table _ag0 as select pg_temp.agentes_txt() t;
 select time_agentes._catalogo_gravar(pg_temp.base());
@@ -204,15 +245,19 @@ insert into _falha values
  ('campo antigo ativo', pg_temp.novo('{"ativo": true}')), ('campo desconhecido', pg_temp.novo('{"cor": "azul"}')),
  ('sem a chave dono', pg_temp.novo_sem('dono')), ('sem a chave versao', pg_temp.novo_sem('versao')),
  ('sem a chave fator', pg_temp.novo_sem('fator')),
- ('fator 0', pg_temp.novo('{"fator": 0}')), ('fator negativo', pg_temp.novo('{"fator": -1}')),
- ('fator 1000.01', pg_temp.novo('{"fator": 1000.01}')), ('fator com 3 casas', pg_temp.novo('{"fator": 1.234}')),
- ('fator texto', pg_temp.novo('{"fator": "22"}')),
+ ('fator 0', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '0')),
+ ('fator negativo', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '-1')),
+ ('fator 1000.01', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '1000.01')),
+ ('fator com 3 casas', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '1.234')),
+ ('fator texto', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '"22"')),
  ('código válido mas um item quebrado no meio', pg_temp.troca(pg_temp.novo(), 3, '{"nome": "Go  to market"}'));
 create temp table _falha_res as select caso, pg_temp.tenta(lista) res from _falha;
 create temp table _passa(caso text, lista jsonb);
 insert into _passa values
- ('item novo válido (controle)', pg_temp.novo()), ('fator 1000', pg_temp.novo('{"fator": 1000}')),
- ('fator 0.01', pg_temp.novo('{"fator": 0.01}')), ('fator 1.5', pg_temp.novo('{"fator": 1.5}')),
+ ('item novo válido (controle)', pg_temp.novo()),
+ ('fator 1000', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '1000')),
+ ('fator 0.01', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '0.01')),
+ ('fator 1.5', pg_temp.fam(pg_temp.novo('{"familia": "misto"}'), 'misto', '1.5')),
  ('nome com 40 letras acentuadas', pg_temp.novo(jsonb_build_object('nome', repeat('á', 40)))),
  ('apoio com 60', pg_temp.novo(jsonb_build_object('apoio', repeat('a', 60)))),
  ('nome com <b> e &', pg_temp.novo('{"nome": "<b>Agente</b> & Cia"}')),
@@ -229,14 +274,16 @@ insert into _chk(teste, obtido, esperado) values
   null);
 
 -- regra da tabela num insert direto (mesmos casos)
-create function pg_temp.ins_ag(p_codigo text, p_sit text, p_nome text, p_apoio text, p_ordem int, p_fator numeric, p_dono text, p_versao text)
+create function pg_temp.ins_ag(p_codigo text, p_sit text, p_nome text, p_apoio text, p_ordem int, p_fator numeric, p_dono text, p_versao text,
+  p_familia text default null)
 returns text language sql volatile as $$
-  select pg_temp.mexe(format('insert into time_agentes.agentes(codigo, situacao, nome, apoio, ordem, fator, dono, versao) '
-                             || 'values (%L, %L, %L, %L, %L, %L, %L, %L)', p_codigo, p_sit, p_nome, p_apoio, p_ordem, p_fator, p_dono, p_versao))
+  select pg_temp.mexe(format('insert into time_agentes.agentes(codigo, situacao, nome, apoio, ordem, fator, familia, dono, versao) '
+                             || 'values (%L, %L, %L, %L, %L, %L, %L, %L, %L)', p_codigo, p_sit, p_nome, p_apoio, p_ordem, p_fator,
+                             p_familia, p_dono, p_versao))
 $$;
 create temp table _ins(caso text, res text, esperado text);
 insert into _ins values
- ('válido (controle)', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 2, 'Produto', '1.0.0'), '1'),
+ ('válido (controle)', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 2, 'Produto', '1.0.0', 'misto'), '1'),
  ('nome 40 acentuadas', pg_temp.ins_ag('zz-ins', 'piloto', repeat('é', 40), 'Apoio', 50, null, null, null), '1'),
  ('pendente vazio (controle)', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, null, null, null), '1'),
  ('nome U+202E', pg_temp.ins_ag('zz-ins', 'piloto', 'Agen' || U&'\202E' || 'te', 'Apoio', 50, null, null, null), 'erro'),
@@ -259,12 +306,12 @@ insert into _ins values
  ('pendente com dono', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, null, 'Produto', null), 'erro'),
  ('pendente com versão', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, null, null, '1.0.0'), 'erro'),
  ('pendente com nome', pg_temp.ins_ag('zz-ins', 'pendente', 'Agente', null, null, null, null, null), 'erro'),
- ('pendente com fator', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, 5, null, null), 'erro'),
+ ('pendente com fator', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, 5, null, null, 'misto'), 'erro'),
  ('aprovado sem nome', pg_temp.ins_ag('zz-ins', 'aprovado', null, 'Apoio', 50, null, null, null), 'erro'),
  ('aprovado sem ordem', pg_temp.ins_ag('zz-ins', 'aprovado', 'Agente', 'Apoio', null, null, null, null), 'erro'),
- ('fator 0', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 0, null, null), 'erro'),
- ('fator 1.234', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 1.234, null, null), 'erro'),
- ('fator 1000.5', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 1000.5, null, null), 'erro'),
+ ('fator 0', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 0, null, null, 'misto'), 'erro'),
+ ('fator 1.234', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 1.234, null, null, 'misto'), 'erro'),
+ ('fator 1000.5', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 1000.5, null, null, 'misto'), 'erro'),
  ('código fora do formato', pg_temp.ins_ag('Zz-Ins', 'pendente', null, null, null, null, null, null), 'erro');
 insert into _chk(teste, obtido, esperado) values
  ('regra da tabela recusa os mesmos casos num insert direto (e pendente com dono, versão, nome ou fator)',
@@ -277,9 +324,9 @@ select pg_temp.limpa();
 -- arquiteto ganha dono e versão inconfundíveis; um piloto e um aposentado novos
 create temp table _l1 as select pg_temp.troca(pg_temp.base(), 4, '{"dono": "ZZ Dono Teste", "versao": "9.87.65"}')
   || jsonb_build_array(
-       pg_temp.item('{"dono": "ZZ Area Piloto", "versao": "8.76.54", "fator": 10}'),
-       '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado",
-         "dono": "ZZ Area Inativa", "versao": "7.65.43"}'::jsonb) l;
+       pg_temp.item('{"dono": "ZZ Area Piloto", "versao": "8.76.54", "fator": 40, "familia": "codigo"}'),
+       '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null,
+         "ciclo": "aposentado", "dono": "ZZ Area Inativa", "versao": "7.65.43"}'::jsonb) l;
 select time_agentes._catalogo_gravar((select l from _l1));
 insert into _chk(teste, obtido, esperado) values
  ('_catalogo_gravar grava ciclo em situacao, dono e versão como vieram (null passa), ordem = posição',
@@ -392,16 +439,20 @@ insert into _chk(teste, obtido, esperado) values
   (select string_agg(sit || ':' || n, ',' order by passo) from _trocas), 'piloto:3,aprovado:3,aposentado:3,piloto:3');
 
 -- =====================================================================
--- E. Estimativa no banco = conta da tela (app.js: duração ok × fator)
+-- E. Estimativa no banco = duração ok × fator do catálogo
 -- =====================================================================
 select pg_temp.limpa();
-select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(
-  pg_temp.item('{"fator": 1.5, "ciclo": "piloto"}'),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": 2.5, "ciclo": "aposentado",
-    "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado",
-    "dono": null, "versao": null}'::jsonb));
--- só os dez de hoje primeiro: a conta tem de ser a mesma do app.js
+-- extras: os de E, sem fator por enquanto; as frações vêm abaixo, com a família misto inteira em 1,5
+create function pg_temp.extras_e(p_fator jsonb, p_familia jsonb) returns jsonb language sql immutable as $$
+  select jsonb_build_array(
+    pg_temp.item(jsonb_build_object('fator', p_fator, 'familia', p_familia, 'ciclo', 'piloto')),
+    '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "ciclo": "aposentado",
+      "dono": null, "versao": null}'::jsonb || jsonb_build_object('fator', p_fator, 'familia', p_familia),
+    '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado",
+      "dono": null, "versao": null}'::jsonb)
+$$;
+select time_agentes._catalogo_gravar(pg_temp.base() || pg_temp.extras_e('null', 'null'));
+-- só os dez de hoje primeiro: a conta tem de ser duração ok × fator do arquivo do catálogo
 select pg_temp.ex('product-owner', 'ok', now() - interval '1 day', 100, 'e1');
 select pg_temp.ex('product-owner', 'ok', now() - interval '1 day', 107, 'e2');
 select pg_temp.ex('product-owner', 'rodando', now(), null, 'e3');
@@ -415,26 +466,28 @@ select pg_temp.como('a0000000-0000-0000-0000-000000000005');
 insert into _r select 'res_dez', time_agentes_api.atividade_resumo(30);
 select pg_temp.dono();
 create temp table _app(codigo text, fator numeric);
-insert into _app values ('product-owner', 22), ('cientista-de-dados', null), ('go-to-market', 115), ('arquiteto', 63), ('ux-ui', 80),
-  ('dev-backend', 36), ('dev-frontend', 52), ('qa-revisor', 31), ('seguranca-lgpd', 60), ('devops', 75);
+insert into _app values ('product-owner', 60), ('cientista-de-dados', 50), ('go-to-market', 60), ('arquiteto', 60), ('ux-ui', 60),
+  ('dev-backend', 40), ('dev-frontend', 40), ('qa-revisor', 50), ('seguranca-lgpd', 60), ('devops', 40);
 insert into _chk(teste, obtido, esperado) values
- ('prova de que a conta não mudou: estimativa.segundos = soma de duracao_ok_seg × fatores do app.js',
+ ('prova da conta: estimativa.segundos = soma de duracao_ok_seg × fatores do catálogo',
   (select concat_ws('/', r->'estimativa'->>'segundos',
      (select sum((a->>'duracao_ok_seg')::numeric * p.fator)::bigint from jsonb_array_elements(r->'agentes') a join _app p on p.codigo = a->>'agente'))
      from _r where caso = 'res_dez'),
-  (select concat_ws('/', round(207 * 22 + 77 * 63 + 1001 * 75)::bigint, round(207 * 22 + 77 * 63 + 1001 * 75)::bigint))),
- ('estimativa_seg por agente = duração ok × fator do app.js; nula sem fator; duracao_ok_seg continua',
+  (select concat_ws('/', round(207 * 60 + 50 * 50 + 77 * 60 + 1001 * 40)::bigint, round(207 * 60 + 50 * 50 + 77 * 60 + 1001 * 40)::bigint))),
+ ('estimativa_seg por agente = duração ok × fator do catálogo; duracao_ok_seg continua (sem fator: caso zz-sem-fator abaixo)',
   (select string_agg(concat_ws(':', a->>'agente', a->>'duracao_ok_seg', coalesce(a->>'estimativa_seg', 'nulo'),
                                coalesce(round((a->>'duracao_ok_seg')::numeric * p.fator)::text, 'nulo')), ',' order by a->>'agente')
      from _r, jsonb_array_elements(r->'agentes') a join _app p on p.codigo = a->>'agente' where caso = 'res_dez'),
-  'arquiteto:77:4851:4851,cientista-de-dados:50:nulo:nulo,devops:1001:75075:75075,product-owner:207:4554:4554,ux-ui:0:0:0');
+  'arquiteto:77:4620:4620,cientista-de-dados:50:2500:2500,devops:1001:40040:40040,product-owner:207:12420:12420,ux-ui:0:0:0');
 
--- frações, papéis sem fator e pendentes
+-- frações, papéis sem fator e pendentes: a família misto inteira passa a 1,5 (um fator por
+-- família), com o piloto e o aposentado novos nela; o cientista-de-dados (50 s) vai a 75
+select time_agentes._catalogo_gravar(pg_temp.fam(pg_temp.base(), 'misto', '1.5') || pg_temp.extras_e('1.5', '"misto"'));
 insert into time_agentes.agentes(codigo, situacao, criado_em) values
  ('zz-a-pend', 'pendente', now() - interval '2 hours'), ('zz-b-pend', 'pendente', now() - interval '1 hour'),
  ('zz-c-pend', 'pendente', now() - interval '3 hours');
 select pg_temp.ex('zz-novo-teste', 'ok', now() - interval '1 day', 33, 'f1');      -- 33 × 1,5 = 49,5
-select pg_temp.ex('zz-inativo-teste', 'ok', now() - interval '1 day', 1, 'f2');    -- 1 × 2,5 = 2,5
+select pg_temp.ex('zz-inativo-teste', 'ok', now() - interval '1 day', 1, 'f2');    -- 1 × 1,5 = 1,5
 select pg_temp.ex('zz-sem-fator', 'ok', now() - interval '1 day', 10, 'f3');
 select pg_temp.ex('zz-b-pend', 'ok', now() - interval '1 day', 10, 'f4');
 select pg_temp.ex('zz-a-pend', 'ok', now() - interval '1 day', 10, 'f5');
@@ -457,18 +510,26 @@ insert into _chk(teste, obtido, esperado) values
      (select string_agg(a->>'agente' || ':' || coalesce(a->>'estimativa_seg', 'nulo'), ',' order by a->>'agente')
         from jsonb_array_elements(r->'agentes') a where a->>'agente' in ('zz-novo-teste', 'zz-inativo-teste', 'zz-sem-fator', 'zz-a-pend')),
      r->'estimativa'->>'segundos') from _r where caso = 'res_gestor'),
-  'zz-a-pend:nulo,zz-inativo-teste:3,zz-novo-teste:50,zz-sem-fator:nulo/' || (207 * 22 + 77 * 63 + 1001 * 75 + 52)::text),
+  -- parcelas 50 e 2 (52); a soma sem arredondar dá 49,5 + 1,5 = 51
+  'zz-a-pend:nulo,zz-inativo-teste:2,zz-novo-teste:50,zz-sem-fator:nulo/' || (207 * 60 + 50 * 1.5 + 77 * 60 + 1001 * 40 + 51)::bigint::text),
  ('estimativa.sem_fator: cadastrados na ordem do fluxo, depois pendentes por código; sem quem não tem duração ok',
   (select string_agg(x, ',' order by o) from _r, jsonb_array_elements_text(r->'estimativa'->'sem_fator') with ordinality s(x, o)
-    where caso = 'res_gestor'), 'cientista-de-dados,zz-sem-fator,zz-a-pend,zz-b-pend'),
- ('catalogo da gestão: piloto, aprovado e aposentado na ordem, com fator, ativo coerente com ciclo, dono e versao; sem pendente',
+    where caso = 'res_gestor'), 'zz-sem-fator,zz-a-pend,zz-b-pend'),
+ ('catalogo da gestão: piloto, aprovado e aposentado na ordem, com fator, familia, ativo coerente com ciclo, dono e versao; sem pendente',
   (select concat_ws('/', jsonb_array_length(r->'catalogo'),
      (select string_agg(distinct (select string_agg(k, ',' order by k) from jsonb_object_keys(c) k), '|') from jsonb_array_elements(r->'catalogo') c),
      (select string_agg(concat_ws(':', c->>'codigo', coalesce(c->>'fator', '-'), c->>'ativo', c->>'ciclo'), ',')
         from jsonb_array_elements(r->'catalogo') c where (c->>'codigo') like 'zz-%' or c->>'codigo' = 'devops'),
      r->'catalogo' @> '[{"codigo": "zz-a-pend"}]') from _r where caso = 'res_gestor'),
-  '13/apoio,ativo,ciclo,codigo,dono,fator,nome,versao/devops:75:true:aprovado,zz-novo-teste:1.5:true:piloto,'
-  || 'zz-inativo-teste:2.5:false:aposentado,zz-sem-fator:-:true:aprovado/f'),
+  '13/apoio,ativo,ciclo,codigo,dono,familia,fator,nome,versao/devops:40:true:aprovado,zz-novo-teste:1.5:true:piloto,'
+  || 'zz-inativo-teste:1.5:false:aposentado,zz-sem-fator:-:true:aprovado/f'),
+ ('H9 gestão recebe a família: cada item com a do catálogo; null no agente sem fator; o aposentado mantém a dele',
+  (select string_agg(concat_ws(':', c->>'codigo', coalesce(c->>'familia', 'null'), jsonb_typeof(c->'familia')), ',' order by o)
+     from _r, jsonb_array_elements(r->'catalogo') with ordinality x(c, o) where caso = 'res_gestor'),
+  'product-owner:documento:string,cientista-de-dados:misto:string,go-to-market:documento:string,arquiteto:documento:string,'
+  || 'ux-ui:documento:string,dev-backend:codigo:string,dev-frontend:codigo:string,qa-revisor:misto:string,'
+  || 'seguranca-lgpd:documento:string,devops:codigo:string,zz-novo-teste:misto:string,zz-inativo-teste:misto:string,'
+  || 'zz-sem-fator:null:null'),
  ('pendentes: do mais novo ao mais antigo, apareceu_em em ISO de São Paulo, execuções somando o total mensal, sem pessoa',
   (select concat_ws('/', (select string_agg(p->>'agente' || ':' || (p->>'execucoes'), ',' order by o)
                             from jsonb_array_elements(r->'pendentes') with ordinality x(p, o)),
@@ -484,6 +545,20 @@ insert into _chk(teste, obtido, esperado) values
                  (select (r ? 'catalogo')::text from _r where caso = 'exec_p2')), 'true/true/false'),
  ('atividade_execucoes: filtro por código pendente funciona (formato, não lista)',
   (select string_agg(distinct e->>'agente', ',') from _r, jsonb_array_elements(r->'execucoes') e where caso = 'exec_pend'), 'zz-a-pend');
+
+-- H11. A conta não usa a família: trocar só a família (direto na tabela, mantendo a regra
+-- "juntos") não muda nenhum número; só o catálogo muda
+update time_agentes.agentes set familia = 'documento' where codigo = 'devops';
+update time_agentes.agentes set familia = 'codigo' where codigo in ('zz-novo-teste', 'cientista-de-dados');
+select pg_temp.como('a0000000-0000-0000-0000-000000000005');
+insert into _r select 'res_outra_familia', time_agentes_api.atividade_resumo(30);
+select pg_temp.dono();
+insert into _chk(teste, obtido, esperado) values
+ ('H11 trocar só a família não muda estimativa, estimativa_seg nem nada além do catálogo',
+  (select concat_ws('/', o.r->'estimativa' = g.r->'estimativa', o.r->'agentes' = g.r->'agentes',
+                    (o.r - 'catalogo' - 'gerado_em' - 'periodo' - 'envio') = (g.r - 'catalogo' - 'gerado_em' - 'periodo' - 'envio'),
+                    o.r->'catalogo' = g.r->'catalogo')
+     from _r o, _r g where o.caso = 'res_outra_familia' and g.caso = 'res_gestor'), 't/t/t/f');
 
 -- meus_projetos: atividade_alerta com pendente (e sem nenhum outro alerta)
 select pg_temp.como('a0000000-0000-0000-0000-000000000005');
@@ -580,9 +655,9 @@ insert into _chk(teste, obtido, esperado) values
 create temp table _p4 as select (select count(*) from time_agentes.execucoes where agente = 'zz-p4') n,
   (select criado_em from time_agentes.agentes where codigo = 'zz-p4') c;
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(pg_temp.item(),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 5, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
 insert into _chk(teste, obtido, esperado) values
  ('pendente incluído na lista vira a situação do ciclo, com as execuções e a data em que apareceu; os outros continuam pendentes',
   (select concat_ws('/', a.situacao, a.ordem, (select count(*) from time_agentes.execucoes where agente = 'zz-p4') = p.n and p.n > 0, a.criado_em = p.c,
@@ -605,9 +680,9 @@ insert into _chk(teste, obtido, esperado) values
 -- =====================================================================
 select pg_temp.limpa();
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(pg_temp.item(),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 5, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
 create temp table _t as select date_trunc('hour', now()) + interval '3 days' t0;
 create temp table _fv(passo text primary key, gravou boolean, foto text, vit jsonb);
 grant all on _fv to public;
@@ -677,10 +752,10 @@ select pg_temp.passo('h8_dez', (select t0 from _t) + interval '8 hours 1 minute'
 select pg_temp.como('a0000000-0000-0000-0000-000000000001');
 select time_agentes_api.adm_atividade_apagar_apelido('ZZApagar');
 select pg_temp.dono();
-select time_agentes._catalogo_gravar(pg_temp.troca(pg_temp.base(), 4, '{"fator": 99}') || jsonb_build_array(pg_temp.item(),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 5, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
+select time_agentes._catalogo_gravar(pg_temp.fam(pg_temp.base(), 'documento', '99') || jsonb_build_array(pg_temp.item(),
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
 select pg_temp.anon();
 insert into _r select 'vit_depois_mudancas', time_agentes_api.vitrine();
 select pg_temp.dono();
@@ -692,8 +767,8 @@ insert into _chk(teste, obtido, esperado) values
   (select concat_ws('/', gravou, vit->'periodo_30d'->>'ok', vit->'periodo_30d'->>'duracao_seg', vit->'periodo_30d'->>'estimativa_seg')
      from _fv where passo = 'h8_dez'),
   -- duração (ok, falhou, interrompido): 3×600 + 60 + 3×60 + 3×120 + 60 + 60 = 2520 s;
-  -- estimativa (só ok): 1800×75 + 60×80 + 540×63 = 173820
-  't/10/2520/173820'),
+  -- estimativa (só ok): 1800×40 + 60×60 + 540×60 = 108000
+  't/10/2520/108000'),
  ('exclusão por apelido, troca de fator e aplicação do catálogo não mudam periodo_30d nem ordem_30d enquanto a foto não avança',
   (select (((r->'atividade') - 'agora' - 'hoje' - 'outros') = (select vit from _fv where passo = 'h8_dez'))::text
      from _r where caso = 'vit_depois_mudancas'), 'true'),
@@ -731,9 +806,9 @@ insert into _chk(teste, obtido, esperado) values
 -- periodo_30d no corte e mínimo de 10 concluídas (cortes longe uns dos outros: janelas de 30 dias separadas)
 select pg_temp.limpa();
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(pg_temp.item(),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 5, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
 create temp table _k as select date_trunc('hour', now()) + interval '10 days' k;
 -- situação no corte
 select pg_temp.ex('arquiteto', 'ok', (select k from _k) - interval '1 hour', 600, 'k1');                 -- terminou antes: ok
@@ -744,10 +819,11 @@ select pg_temp.ex('arquiteto', 'rodando', (select k from _k) - interval '5 hours
 select pg_temp.ex('arquiteto', 'rodando', (select k from _k) - interval '1 hour', null, 'k6');          -- em andamento
 select pg_temp.ex('arquiteto', 'ok', (select k from _k) - interval '31 days', 60, 'k7');                -- fora dos 30 dias
 -- 9 concluídas (com uma sem fator): horas nulas e sem_fator falso
-select pg_temp.ex(case when g = 1 then 'cientista-de-dados' else 'arquiteto' end, 'ok',
+select pg_temp.ex(case when g = 1 then 'zz-sem-fator' else 'arquiteto' end, 'ok',
                   (select k from _k) + interval '40 days' - interval '2 hours', 60, 'm9-' || g) from generate_series(1, 9) g;
--- 10 concluídas (9 × 61 s arquiteto + 1 × 61 s sem fator): arredonda ao minuto
-select pg_temp.ex(case when g = 1 then 'cientista-de-dados' else 'arquiteto' end, 'ok',
+-- 10 concluídas de 61 s (7 arquiteto × 60, 2 dev-backend × 40, 1 sem fator): arredonda ao minuto
+-- (dois fatores, para a estimativa não cair num múltiplo de 60: 25620 + 4880 = 30500)
+select pg_temp.ex(case when g = 1 then 'zz-sem-fator' when g <= 3 then 'dev-backend' else 'arquiteto' end, 'ok',
                   (select k from _k) + interval '80 days' - interval '2 hours', 61, 'm10-' || g) from generate_series(1, 10) g;
 -- 12 terminadas: 8 concluídas e 4 sem sinal
 select pg_temp.ex('arquiteto', case when g <= 8 then 'ok' else 'sem_sinal' end,
@@ -764,9 +840,9 @@ insert into _chk(teste, obtido, esperado) values
  ('mínimo pelo ok: 9 concluídas, horas nulas e sem_fator falso (mesmo com papel sem fator)',
   (select concat_ws('/', p->>'ok', coalesce(p->>'duracao_seg', 'nulo'), coalesce(p->>'estimativa_seg', 'nulo'), p->>'sem_fator')
      from (select time_agentes._foto_periodo((select k from _k) + interval '40 days') p) x), '9/nulo/nulo/false'),
- ('10 concluídas: horas com valor, arredondadas ao minuto (610 -> 600; 34587 -> 34560), sem_fator verdadeiro',
+ ('10 concluídas: horas com valor, arredondadas ao minuto (610 -> 600; 30500 -> 30480), sem_fator verdadeiro',
   (select concat_ws('/', p->>'ok', p->>'duracao_seg', p->>'estimativa_seg', p->>'sem_fator')
-     from (select time_agentes._foto_periodo((select k from _k) + interval '80 days') p) x), '10/600/34560/true'),
+     from (select time_agentes._foto_periodo((select k from _k) + interval '80 days') p) x), '10/600/30480/true'),
  ('12 terminadas com 8 concluídas e 4 sem sinal: horas nulas',
   (select concat_ws('/', p->>'ok', p->>'sem_sinal', coalesce(p->>'duracao_seg', 'nulo'), coalesce(p->>'estimativa_seg', 'nulo'))
      from (select time_agentes._foto_periodo((select k from _k) + interval '120 days') p) x), '8/4/nulo/nulo'),
@@ -775,7 +851,7 @@ insert into _chk(teste, obtido, esperado) values
      from (select time_agentes._foto_periodo((select k from _k) + interval '160 days') p) x), '14/nulo/nulo'),
  ('arredonda para cima (1000 -> 1020) e sem_fator falso sem papel sem fator',
   (select concat_ws('/', p->>'duracao_seg', p->>'estimativa_seg', p->>'sem_fator')
-     from (select time_agentes._foto_periodo((select k from _k) + interval '200 days') p) x), '1020/63000/false');
+     from (select time_agentes._foto_periodo((select k from _k) + interval '200 days') p) x), '1020/60000/false');
 
 -- ordem_30d: empate pela ordem do fluxo; pendentes por último em ordem alfabética; vitrine filtra
 select pg_temp.limpa();
@@ -793,10 +869,10 @@ select pg_temp.sem_foto();
 select time_agentes._foto_avancar((select k from _o));
 -- agente ativo novo depois da foto
 select time_agentes._catalogo_gravar(pg_temp.base() || jsonb_build_array(pg_temp.item(),
-  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 5, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
-  '{"codigo": "zz-depois", "nome": "Chegou Depois", "apoio": "Entrou após a foto", "fator": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-depois", "nome": "Chegou Depois", "apoio": "Entrou após a foto", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb));
 select pg_temp.anon();
 insert into _r select 'vit_ordem', time_agentes_api.vitrine();
 select pg_temp.dono();
@@ -818,3 +894,245 @@ insert into _chk(teste, obtido, esperado) values
  ('sem foto, periodo_30d e ordem_30d não vêm (o resto da atividade vem)',
   (select concat_ws('/', v ? 'periodo_30d', v ? 'ordem_30d', v ? 'outros')
      from (select time_agentes._vitrine_atividade()->'atividade' v) x), 'f/f/t');
+
+-- =====================================================================
+-- H. Família (migration 20261215g; contrato-familia 6.1). H1 e H2 estão em A,
+-- H9 e H11 em E.
+-- =====================================================================
+select pg_temp.limpa();
+create temp table _lh as select pg_temp.base() || jsonb_build_array(pg_temp.item(),
+  '{"codigo": "zz-inativo-teste", "nome": "Agente Fora", "apoio": "Saiu das telas", "fator": null, "familia": null, "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-sem-fator", "nome": "Sem Fator", "apoio": "Ainda sem análise", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-p4", "nome": "Agente Quatro", "apoio": "Era pendente", "fator": 40, "familia": "codigo", "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb,
+  '{"codigo": "zz-depois", "nome": "Chegou Depois", "apoio": "Entrou após a foto", "fator": null, "familia": null, "ciclo": "aprovado", "dono": null, "versao": null}'::jsonb) l;
+select time_agentes._catalogo_gravar((select l from _lh));
+-- a lista de H com um item no fim (se o código já está nela, o item troca o de antes)
+create function pg_temp.lh(p_item jsonb) returns jsonb language sql stable as $$
+  select coalesce((select jsonb_agg(e order by o) from _lh, jsonb_array_elements(l) with ordinality x(e, o)
+                    where e->>'codigo' is distinct from p_item->>'codigo'), '[]'::jsonb) || jsonb_build_array(p_item)
+$$;
+
+-- ---------------------------------------------------------------------
+-- H7. Regra da tabela (insert e update diretos). Antes do H3, que refaz a
+-- regra agentes_fator_familia.
+-- ---------------------------------------------------------------------
+insert into time_agentes.agentes(codigo, situacao) values ('zz-h7-pend', 'pendente');
+create temp table _h7(caso text, res text, esperado text);
+insert into _h7 values
+ ('insert com fator e família (controle)', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 50, null, null, 'misto'), '1'),
+ ('insert sem fator nem família (controle)', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, null, null, null, null), '1'),
+ ('insert família "outro"', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 50, null, null, 'outro'), 'erro'),
+ ('insert família "Documento"', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 60, null, null, 'Documento'), 'erro'),
+ ('insert família vazia ""', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 60, null, null, ''), 'erro'),
+ ('insert fator sem família', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, 50, null, null, null), 'erro'),
+ ('insert família sem fator', pg_temp.ins_ag('zz-ins', 'piloto', 'Agente', 'Apoio', 50, null, null, null, 'misto'), 'erro'),
+ ('insert pendente com família', pg_temp.ins_ag('zz-ins', 'pendente', null, null, null, null, null, null, 'misto'), 'erro'),
+ ('update tira a família de quem tem fator', pg_temp.mexe($q$update time_agentes.agentes set familia = null where codigo = 'arquiteto'$q$), 'erro'),
+ ('update tira o fator de quem tem família', pg_temp.mexe($q$update time_agentes.agentes set fator = null where codigo = 'arquiteto'$q$), 'erro'),
+ ('update família fora da lista', pg_temp.mexe($q$update time_agentes.agentes set familia = 'código' where codigo = 'devops'$q$), 'erro'),
+ ('update família de pendente', pg_temp.mexe($q$update time_agentes.agentes set familia = 'misto' where codigo = 'zz-h7-pend'$q$), 'erro'),
+ ('update troca a família mantendo a regra (a tabela aceita; a trava é do arquivo)',
+  pg_temp.mexe($q$update time_agentes.agentes set familia = 'misto' where codigo = 'devops'$q$), '1');
+insert into _chk(teste, obtido, esperado) values
+ ('H7 regra da tabela: família fora da lista, fator sem família, família sem fator e pendente com família recusados',
+  (select string_agg(caso || '=' || res, ', ') from _h7 where res is distinct from esperado), null),
+ ('H7 a tabela tem as regras agentes_familia_valida e agentes_fator_familia',
+  (select string_agg(conname, ',' order by conname) from pg_constraint
+    where conrelid = 'time_agentes.agentes'::regclass and conname in ('agentes_familia_valida', 'agentes_fator_familia')),
+  'agentes_familia_valida,agentes_fator_familia');
+delete from time_agentes.agentes where codigo = 'zz-h7-pend';
+
+-- ---------------------------------------------------------------------
+-- H3. Estado entre a migration e o arquivo (o de produção na publicação):
+-- fatores antigos, Cientista de dados sem fator, nenhuma família. Simulado
+-- com update direto; depois, o preenchimento e a regra da migration g.
+-- CÓPIA da seção 1 da migration g: mudar nos dois lugares.
+-- ---------------------------------------------------------------------
+create temp table _preench as select $q$
+update time_agentes.agentes a set familia = v.familia
+  from (values ('product-owner', 'documento'), ('go-to-market', 'documento'), ('arquiteto', 'documento'),
+               ('ux-ui', 'documento'), ('seguranca-lgpd', 'documento'),
+               ('dev-backend', 'codigo'), ('dev-frontend', 'codigo'), ('devops', 'codigo'),
+               ('qa-revisor', 'misto'), ('cientista-de-dados', 'misto')) v(codigo, familia)
+ where a.codigo = v.codigo and a.fator is not null and a.familia is null$q$ q;
+create temp table _antes_g as select pg_temp.agentes_txt() t;
+alter table time_agentes.agentes drop constraint if exists agentes_fator_familia;
+update time_agentes.agentes a set familia = null,
+       fator = (select v.f from (values ('product-owner', 22), ('cientista-de-dados', null), ('go-to-market', 115), ('arquiteto', 63),
+                                        ('ux-ui', 80), ('dev-backend', 36), ('dev-frontend', 52), ('qa-revisor', 31),
+                                        ('seguranca-lgpd', 60), ('devops', 75)) v(c, f) where v.c = a.codigo);
+do $$ begin execute (select q from _preench); end $$;
+alter table time_agentes.agentes add constraint agentes_fator_familia check ((fator is null) = (familia is null));
+insert into _chk(teste, obtido, esperado) values
+ ('H3 entre a migration e o arquivo: nove com família e o fator antigo; Cientista de dados com fator e família vazios; sem erro',
+  (select string_agg(concat_ws(':', codigo, coalesce(familia, '-'), coalesce(fator::text, '-')), ',' order by ordem)
+     from time_agentes.agentes where situacao <> 'pendente'),
+  'product-owner:documento:22,cientista-de-dados:-:-,go-to-market:documento:115,arquiteto:documento:63,ux-ui:documento:80,'
+  || 'dev-backend:codigo:36,dev-frontend:codigo:52,qa-revisor:misto:31,seguranca-lgpd:documento:60,devops:codigo:75,'
+  || 'zz-novo-teste:-:-,zz-inativo-teste:-:-,zz-sem-fator:-:-,zz-p4:-:-,zz-depois:-:-'),
+ ('H3 reaplicar o preenchimento da migration g não muda nenhuma linha', pg_temp.mexe((select q from _preench)), '0');
+-- o arquivo depois da migration: os fatores novos; reaplicar a migration depois do arquivo não muda nada
+select time_agentes._catalogo_gravar((select l from _lh));
+insert into _chk(teste, obtido, esperado) values
+ ('H3 depois do arquivo, a tabela volta a ser a de antes (dez com família e fator do arquivo)',
+  (pg_temp.agentes_txt() = (select t from _antes_g))::text, 'true'),
+ ('H3 reaplicar o preenchimento depois do arquivo não muda nenhuma linha', pg_temp.mexe((select q from _preench)), '0');
+
+-- ---------------------------------------------------------------------
+-- H4. _catalogo_gravar falha sem gravar nada, pelo motivo certo
+-- ---------------------------------------------------------------------
+create temp table _h4_antes as select pg_temp.agentes_txt() t, (select count(*) from time_agentes.catalogo_aplicacoes) n;
+create temp table _hf(caso text, lista jsonb, trecho text);
+insert into _hf values
+ ('item novo sem a chave familia', pg_temp.lh(pg_temp.item() - 'familia'), 'os campos têm de ser exatamente'),
+ ('item do arquivo sem a chave familia', jsonb_set((select l from _lh), '{0}', ((select l from _lh)->0) - 'familia'), 'os campos têm de ser exatamente'),
+ ('campo antigo de sete (sem familia) em todos', (select jsonb_agg(e - 'familia') from jsonb_array_elements((select l from _lh)) e), 'os campos têm de ser exatamente'),
+ ('familia "outro"', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": "outro"}')), 'campo "familia" fora da regra'),
+ ('familia "Documento"', pg_temp.lh(pg_temp.item('{"fator": 60, "familia": "Documento"}')), 'campo "familia" fora da regra'),
+ ('familia "código" (com acento)', pg_temp.lh(pg_temp.item('{"fator": 40, "familia": "código"}')), 'campo "familia" fora da regra'),
+ ('familia "MISTO"', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": "MISTO"}')), 'campo "familia" fora da regra'),
+ ('familia "misto " (espaço no fim)', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": "misto "}')), 'campo "familia" fora da regra'),
+ ('familia vazia ""', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": ""}')), 'campo "familia" fora da regra'),
+ ('familia número', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": 1}')), 'campo "familia" fora da regra'),
+ ('familia booleano', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": true}')), 'campo "familia" fora da regra'),
+ ('familia lista', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": ["misto"]}')), 'campo "familia" fora da regra'),
+ ('familia objeto', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": {"x": "misto"}}')), 'campo "familia" fora da regra'),
+ ('fator preenchido com familia null (item novo)', pg_temp.lh(pg_temp.item('{"fator": 50}')), '"fator" e "familia" vêm os dois preenchidos ou os dois null'),
+ ('fator null com familia preenchida (item novo)', pg_temp.lh(pg_temp.item('{"familia": "misto"}')), '"fator" e "familia" vêm os dois preenchidos ou os dois null'),
+ ('fator preenchido com familia null (item do arquivo)', pg_temp.troca((select l from _lh), 1, '{"familia": null}'), '"fator" e "familia" vêm os dois preenchidos ou os dois null'),
+ ('fator null com familia preenchida (item do arquivo)', pg_temp.troca((select l from _lh), 1, '{"fator": null}'), '"fator" e "familia" vêm os dois preenchidos ou os dois null');
+create temp table _hf_res as select caso, trecho, pg_temp.motivo(lista) m from _hf;
+insert into _chk(teste, obtido, esperado) values
+ ('H4 _catalogo_gravar recusa família ausente, fora da lista, de outro tipo, e fator sem família ou família sem fator (cada um pelo motivo certo)',
+  (select string_agg(caso || ' => ' || m, '; ') from _hf_res where strpos(m, trecho) = 0), null),
+ ('H4 as recusas não gravam nada: tabela e registro de aplicações iguais',
+  concat_ws('/', pg_temp.agentes_txt() = (select t from _h4_antes),
+                 (select count(*) from time_agentes.catalogo_aplicacoes) = (select n from _h4_antes)), 't/t');
+
+-- ---------------------------------------------------------------------
+-- H5. Aceita: os dois null; cada um dos três valores (com o fator da família)
+-- ---------------------------------------------------------------------
+create temp table _hp(caso text, lista jsonb);
+insert into _hp values
+ ('fator e familia null', pg_temp.lh(pg_temp.item())),
+ ('documento com 60', pg_temp.lh(pg_temp.item('{"fator": 60, "familia": "documento"}'))),
+ ('codigo com 40', pg_temp.lh(pg_temp.item('{"fator": 40, "familia": "codigo"}'))),
+ ('misto com 50', pg_temp.lh(pg_temp.item('{"fator": 50, "familia": "misto"}')));
+insert into _chk(teste, obtido, esperado) values
+ ('H5 _catalogo_gravar aceita fator e familia null e cada um dos três valores',
+  (select string_agg(caso || ' => ' || m, '; ') from (select caso, pg_temp.motivo(lista) m from _hp) x where m <> 'ok'), null);
+select time_agentes._catalogo_gravar(pg_temp.lh(pg_temp.item('{"fator": 50, "familia": "misto"}')));
+create temp table _h5a as select familia, fator from time_agentes.agentes where codigo = 'zz-novo-teste';
+select time_agentes._catalogo_gravar(pg_temp.lh(pg_temp.item('{"fator": 60, "familia": "documento"}')));
+create temp table _h5b as select familia, fator from time_agentes.agentes where codigo = 'zz-novo-teste';
+select time_agentes._catalogo_gravar((select l from _lh));
+insert into _chk(teste, obtido, esperado) values
+ ('H5 grava a família como veio, na inclusão e na atualização (e volta a null)',
+  concat_ws('/', (select familia || ':' || fator from _h5a), (select familia || ':' || fator from _h5b),
+                 (select coalesce(familia, 'null') || ':' || coalesce(fator::text, 'null') from time_agentes.agentes where codigo = 'zz-novo-teste')),
+  'misto:50/documento:60/null:null');
+
+-- ---------------------------------------------------------------------
+-- H6 (B). Um fator por família (decidido pelo dono em 21/12/2026)
+-- ---------------------------------------------------------------------
+create temp table _h6_antes as select pg_temp.agentes_txt() t, (select count(*) from time_agentes.catalogo_aplicacoes) n;
+create temp table _h6(caso text, lista jsonb, esperado text);
+insert into _h6 values
+ ('arquiteto com 70 e o resto de documento com 60', pg_temp.troca((select l from _lh), 4, '{"fator": 70}'),
+  'catalogo_agentes: família "documento" com fatores diferentes (60, 70): todos os agentes da mesma família têm o mesmo fator (ADR 0005)'),
+ ('aposentado de documento com 70 (aposentado conta)',
+  pg_temp.lh('{"codigo": "zz-apos-doc", "nome": "Agente Antigo", "apoio": "Saiu", "fator": 70, "familia": "documento",
+              "ciclo": "aposentado", "dono": null, "versao": null}'),
+  'catalogo_agentes: família "documento" com fatores diferentes (60, 70): todos os agentes da mesma família têm o mesmo fator (ADR 0005)'),
+ ('piloto novo de misto com 55', pg_temp.lh(pg_temp.item('{"fator": 55, "familia": "misto"}')),
+  'catalogo_agentes: família "misto" com fatores diferentes (50, 55): todos os agentes da mesma família têm o mesmo fator (ADR 0005)'),
+ ('documento inteiro em 70, mas o novo zz-p4 de codigo com 45 (duas famílias quebradas)',
+  pg_temp.troca(pg_temp.fam((select l from _lh), 'documento', '70'), 14, '{"fator": 45}'),
+  'catalogo_agentes: família "codigo" com fatores diferentes (40, 45): todos os agentes da mesma família têm o mesmo fator (ADR 0005)'),
+ ('duas famílias quebradas: a mensagem traz as duas',
+  pg_temp.troca(pg_temp.troca((select l from _lh), 4, '{"fator": 70}'), 6, '{"fator": 41}'),
+  'catalogo_agentes: família "codigo" com fatores diferentes (40, 41); família "documento" com fatores diferentes (60, 70): '
+  || 'todos os agentes da mesma família têm o mesmo fator (ADR 0005)'),
+ ('todos de documento de 60 para 70 de uma vez', pg_temp.fam((select l from _lh), 'documento', '70'), 'ok'),
+ ('documento em 70 com um aposentado de documento também em 70',
+  pg_temp.fam((select l from _lh), 'documento', '70') || jsonb_build_array('{"codigo": "zz-apos-doc", "nome": "Agente Antigo", "apoio": "Saiu",
+     "fator": 70, "familia": "documento", "ciclo": "aposentado", "dono": null, "versao": null}'::jsonb), 'ok'),
+ ('duas famílias com o mesmo fator (codigo em 50, igual a misto)', pg_temp.fam((select l from _lh), 'codigo', '50'), 'ok'),
+ ('família sem nenhum agente (misto vira null nos dois)',
+  pg_temp.troca(pg_temp.troca((select l from _lh), 2, '{"fator": null, "familia": null}'), 8, '{"fator": null, "familia": null}'), 'ok');
+create temp table _h6_res as select caso, esperado, pg_temp.motivo(lista) m from _h6;
+insert into _chk(teste, obtido, esperado) values
+ ('H6 (B) um fator por família: recusa família com dois fatores (aposentado incluído); aceita trocar a família inteira, '
+  || 'famílias com o mesmo fator e família vazia',
+  (select string_agg(caso || ' => ' || m, '; ') from _h6_res where m is distinct from esperado), null),
+ ('H6 (B) as recusas não gravam nada: tabela e registro de aplicações iguais',
+  concat_ws('/', pg_temp.agentes_txt() = (select t from _h6_antes),
+                 (select count(*) from time_agentes.catalogo_aplicacoes) = (select n from _h6_antes)), 't/t');
+-- o banco não guarda os valores das famílias: depois de documento em 70, voltar a 60 também passa
+create temp table _h6_ida as select pg_temp.tenta(pg_temp.fam((select l from _lh), 'documento', '70')) t;
+create temp table _h6_ida_f as select string_agg(distinct fator::text, ',') f from time_agentes.agentes where familia = 'documento';
+create temp table _h6_volta as select pg_temp.tenta((select l from _lh)) t;
+insert into _chk(teste, obtido, esperado) values
+ ('H6 (B) o banco não guarda os valores das famílias: depois de documento em 70, voltar a 60 também passa',
+  concat_ws('/', (select t from _h6_ida), (select f from _h6_ida_f), (select t from _h6_volta),
+                 (select string_agg(distinct fator::text, ',') from time_agentes.agentes where familia = 'documento')), 'ok/70/ok/60');
+
+-- ---------------------------------------------------------------------
+-- H8. Pendente: nasce sem família; ao entrar na lista ganha a família e
+-- mantém as execuções
+-- ---------------------------------------------------------------------
+select pg_temp.servico();
+insert into _r select 'h8_cria', pg_temp.av('inicio', 'zz-pend-fam', 'h8a');
+select pg_temp.dono();
+select pg_temp.ex('zz-pend-fam', 'ok', now() - interval '1 day', 60, 'h8b');
+create temp table _h8 as select (select concat_ws(':', situacao, coalesce(familia, 'null'), coalesce(fator::text, 'null'))
+                                   from time_agentes.agentes where codigo = 'zz-pend-fam') antes,
+  (select count(*) from time_agentes.execucoes where agente = 'zz-pend-fam') n;
+select time_agentes._catalogo_gravar(pg_temp.lh('{"codigo": "zz-pend-fam", "nome": "Agente Família", "apoio": "Era pendente",
+  "fator": 50, "familia": "misto", "ciclo": "piloto", "dono": null, "versao": null}'));
+insert into _chk(teste, obtido, esperado) values
+ ('H8 início de código novo cria pendente com família vazia; ao entrar na lista ganha família e fator e mantém as execuções',
+  (select concat_ws('/', (select r->>'resultado' from _r where caso = 'h8_cria'), h.antes,
+     (select concat_ws(':', situacao, familia, fator) from time_agentes.agentes where codigo = 'zz-pend-fam'),
+     (select count(*) from time_agentes.execucoes where agente = 'zz-pend-fam') = h.n and h.n > 0) from _h8 h),
+  'aceito/pendente:null:null/piloto:misto:50/t');
+
+-- ---------------------------------------------------------------------
+-- H10. A vitrine e a foto não recebem a família (RNF-06). O valor "codigo"
+-- da família é igual ao nome da chave "codigo" da vitrine: a prova é pelas
+-- chaves exatas e pela ausência do texto "familia" (não procurar "codigo",
+-- "documento" nem "misto", que podem aparecer numa linha de apoio).
+-- ---------------------------------------------------------------------
+select pg_temp.ex('arquiteto', 'ok', now() - interval '2 days', 60, 'h10a');
+select pg_temp.ex('zz-pend-fam', 'ok', now() - interval '2 days', 60, 'h10b');
+select pg_temp.ex('devops', 'rodando', now(), null, 'h10c');
+select pg_temp.sem_foto();
+select time_agentes._foto_avancar(date_trunc('hour', now()) + interval '1 day');
+update time_agentes.atividade_config set vitrine_ligada = true;
+select pg_temp.anon();
+insert into _r select 'h10_ligada', time_agentes_api.vitrine();
+select pg_temp.dono();
+update time_agentes.atividade_config set vitrine_ligada = false;
+select pg_temp.anon();
+insert into _r select 'h10_desligada', time_agentes_api.vitrine();
+select pg_temp.dono();
+update time_agentes.atividade_config set vitrine_ligada = true;
+insert into _chk(teste, obtido, esperado) values
+ ('H10 controle: o catálogo da gestão traz a palavra familia (a busca abaixo funciona)',
+  (time_agentes._catalogo_gestao()::text ~ 'familia')::text, 'true'),
+ ('H10 vitrine, ligada e desligada, depois de avançar a foto: catalogo só com codigo, nome e apoio; sem o texto familia',
+  (select string_agg(concat_ws(':', caso,
+     (select string_agg(distinct (select string_agg(k, ',' order by k) from jsonb_object_keys(c) k), '|')
+        from jsonb_array_elements(r->'catalogo') c),
+     r::text ~* 'familia', r ? 'atividade', (r->'atividade') ? 'periodo_30d'), ' ' order by caso)
+     from _r where caso in ('h10_ligada', 'h10_desligada')),
+  'h10_desligada:apoio,codigo,nome:f:f h10_ligada:apoio,codigo,nome:f:t:t'),
+ ('H10 a vitrine traz o piloto novo (zz-pend-fam) só com codigo, nome e apoio, sem o fator 50',
+  (select (r->'catalogo' @> '[{"codigo": "zz-pend-fam", "nome": "Agente Família", "apoio": "Era pendente"}]')::text
+          || '/' || (select count(*) from jsonb_array_elements(r->'catalogo') c where c ? 'familia' or c ? 'fator')
+     from _r where caso = 'h10_ligada'), 'true/0'),
+ ('H10 a linha da foto (vitrine_foto) não tem família', (pg_temp.foto_txt() ~* 'familia')::text, 'false'),
+ ('H10 a foto não ganhou coluna nova',
+  (select string_agg(attname, ',' order by attnum) from pg_attribute
+    where attrelid = 'time_agentes.vitrine_foto'::regclass and attnum > 0 and not attisdropped),
+  'id,corte,conferido_ate,periodo_30d,ordem_30d,gravada_em');

@@ -150,8 +150,10 @@ select o as objeto, to_regprocedure(o) is not null as existe
 --      aplicada: aplicar o mesmo arquivo de novo devolve o mesmo resumo.
 select aplicado_em, itens, resumo from time_agentes.catalogo_aplicacoes order by id desc limit 1;
 
--- 10b. Catálogo gravado, na ordem do fluxo (dono e versão nunca saem na vitrine).
-select ordem, codigo, situacao, nome, apoio, fator, dono, versao from time_agentes.agentes
+-- 10b. Catálogo gravado, na ordem do fluxo (dono, versão, fator e família nunca
+--      saem na vitrine). A coluna familia existe desde a migration g: antes
+--      dela, tirar "familia" da consulta.
+select ordem, codigo, situacao, nome, apoio, fator, familia, dono, versao from time_agentes.agentes
  where situacao <> 'pendente' order by ordem;
 
 -- 10c. Pendentes (código, quando apareceu, quantas execuções). Conferir antes
@@ -166,3 +168,44 @@ select a.codigo, a.criado_em,
 --      gravada_em: quando a foto foi gravada. Esperado depois da migration:
 --      corte preenchido.
 select corte, conferido_ate, gravada_em from time_agentes.vitrine_foto;
+
+-- =====================================================================
+-- 11. Antes da migration g (campo familia no catálogo de agentes). Rodar
+--     DEPOIS de a até f aplicadas; continua só de leitura. Contrato:
+--     docs/design/fatores/contrato-familia.md, 2.6. Uma consulta de cada vez.
+-- =====================================================================
+
+-- 11a. Agentes cadastrados fora dos dez. Esperado: 0 linhas. Se vier alguma,
+--      PARAR: a migration g preenche a família só dos dez, e um cadastrado
+--      com fator e sem família faz a migration inteira falhar (nada gravado).
+select codigo, situacao, fator from time_agentes.agentes
+ where situacao <> 'pendente'
+   and codigo <> all (array['product-owner', 'ux-ui', 'arquiteto', 'dev-backend', 'dev-frontend', 'devops', 'qa-revisor',
+                            'seguranca-lgpd', 'go-to-market', 'cientista-de-dados'])
+ order by codigo;
+
+-- 11b. A coluna familia ainda não existe. Esperado: false. Se der true, a
+--      migration g já foi aplicada (reaplicar não muda nada).
+select exists (select 1 from information_schema.columns
+                where table_schema = 'time_agentes' and table_name = 'agentes' and column_name = 'familia') as familia_existe;
+
+-- 11c. A tabela do catálogo existe (migration f aplicada). Esperado: true.
+select to_regclass('time_agentes.agentes') is not null as catalogo_existe;
+
+-- =====================================================================
+-- 12. Depois da migration g e de cada aplicação do arquivo
+--     time_agentes/catalogo_agentes.sql. Só leitura. ANTES da g a coluna
+--     familia não existe e esta consulta dá erro (é esperado; não rodar).
+-- =====================================================================
+
+-- 12a. Famílias com mais de um fator. Esperado: 0 linhas. A trava "um fator
+--      por família" só vale ao aplicar o arquivo; um update direto na tabela
+--      passa por fora dela (parecer de Segurança, B3). Se vier linha, alguém
+--      mexeu na tabela por fora: reaplicar o arquivo (ele reescreve a tabela)
+--      e conferir de novo.
+select familia, count(*) as agentes, array_agg(distinct fator order by fator) as fatores
+  from time_agentes.agentes
+ where familia is not null
+ group by familia
+having count(distinct fator) > 1
+ order by familia;
